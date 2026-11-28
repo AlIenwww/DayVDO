@@ -12,7 +12,7 @@
 "添加待办，开始规划接下来的事情。"="Ajoutez une tâche pour commencer à planifier."; "请尝试其他关键词或筛选条件。"="Essayez un autre mot-clé ou filtre."; "搜索待办"="Rechercher des tâches"; "筛选"="Filtrer";
 "今天暂无待办"="Aucune tâche aujourd’hui"; "给今天留下一件值得完成的小事。"="Ajoutez une chose utile à accomplir aujourd’hui.";
 "待完成 · %lld"="À faire · %lld"; "已完成 · %lld"="Terminées · %lld"; "完成 %lld / %lld"="Terminées %lld / %lld";
-"待办"="Tâches"; "显示已完成的待办"="Afficher les tâches terminées"; "默认重要度"="Importance par défaut"; "删除前询问"="Confirmer avant de supprimer";
+"待办"="Tâches"; "显示已完成的待办"="Afficher les tâches terminées"; "默认重要度"="Importance par défaut"; "删除待办前询问" = "Confirmer avant de supprimer une tâche";
 "每周从星期一开始"="Commencer la semaine le lundi"; "关于"="À propos"; "应用"="App"; "版本"="Version";
 "一款专注、原生且尊重系统外观的 macOS 待办应用。"="Une app de tâches macOS native et épurée, respectueuse de l’apparence du système.";
 "标记为未完成"="Marquer comme à faire"; "标记为已完成"="Marquer comme terminée"; "有备注"="Contient des notes"; "编辑"="Modifier"; "删除"="Supprimer"; "删除“%@”？"="Supprimer « %@ » ?"; "此操作无法撤销。"="Cette action est irréversible.";
@@ -55,9 +55,9 @@
 "无法读取待办数据" = "Impossible de lire les données";
 "恢复最近备份" = "Restaurer la sauvegarde récente";
 "以空白数据继续" = "Continuer avec des données vides";
-"主数据文件已损坏。DayVDO 已保留原文件；取消后应用将保持只读。" = "Le fichier principal est endommagé. DayVDO l’a conservé ; après annulation, l’app restera en lecture seule.";
+"无法读取主数据文件。取消后应用将保持只读。" = "Le fichier de données principal est illisible ou introuvable. Annulez pour rester en lecture seule.";
 "确认以空白数据继续？" = "Continuer avec des données vides ?";
-"现有损坏文件会被保留，但当前内容将替换为空白数据。" = "Le fichier endommagé sera conservé, mais le contenu actuel sera remplacé par des données vides.";
+"将使用空白数据重新开始。如有损坏的主文件，它会被保留。" = "Recommencer avec des données vides. Tout fichier principal endommagé sera conservé.";
 "数据需要恢复；处理前应用保持只读。" = "Les données doivent être restaurées ; l’app reste en lecture seule jusque-là.";
 "无法保存更改：%@" = "Impossible d’enregistrer les modifications : %@";
 "重试" = "Réessayer";
@@ -419,7 +419,8 @@
 "点击「使用教程」右边的「打开」，就能重看本教程或选择进阶教程。" = "Cliquez sur « Ouvrir » à côté de « Tutoriels » pour revoir ce guide ou choisir un tutoriel avancé.";
 "跳过" = "Passer";
 "更多操作" = "Autres actions";
-"播放、暂停或重播教程影片" = "Lire, mettre en pause ou relire la vidéo du tutoriel";
+"播放教程影片" = "Lire la vidéo du tutoriel";
+"重播教程影片" = "Revoir la vidéo du tutoriel";
 
 "自己选择教程" = "Choisir un tutoriel";
 "教程调试" = "Débogage des tutoriels";

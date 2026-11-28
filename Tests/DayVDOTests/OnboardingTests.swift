@@ -27,6 +27,20 @@ final class OnboardingTests: XCTestCase {
         }
     }
 
+    func testTutorialRecordingLoopsAutomatically() async throws {
+        let url = try XCTUnwrap(L10n.resources.url(forResource: "tutorial-find", withExtension: "mp4"))
+        let duration = try await AVURLAsset(url: url).load(.duration)
+        let surface = TutorialVideoSurface()
+        surface.play(url)
+        defer { surface.stop() }
+        let looper = try XCTUnwrap(surface.looper)
+        let deadline = ContinuousClock.now + .seconds(duration.seconds * 2 + 8)
+        while looper.loopCount < 2 && looper.status != .failed && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThanOrEqual(looper.loopCount, 2, looper.error?.localizedDescription ?? "")
+    }
+
     func testFreshInstallationCanSkipAndDoesNotShowAgain() {
         let formal = store()
         let guide = OnboardingSession(formal: formal)

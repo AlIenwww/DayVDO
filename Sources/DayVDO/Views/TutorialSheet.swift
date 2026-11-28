@@ -3,7 +3,6 @@ import SwiftUI
 
 struct TutorialSheet: View {
     @ObservedObject var guide: OnboardingSession
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: GuideCourse? = .tour
     @State private var choosingCourse = false
     var enterDayVDO: (() -> Void)? = nil
@@ -33,7 +32,7 @@ struct TutorialSheet: View {
                 Text(L10n.string(course.title))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                TutorialRecording(course: course, autoplay: !reduceMotion)
+                TutorialRecording(course: course)
                     .id(course)
             }
             .padding(16)
@@ -59,80 +58,40 @@ struct TutorialSheet: View {
 private struct TutorialRecording: View {
     // The bundled recordings capture a 1080 × 720 DayVDO window.
     private static let recordingAspectRatio: CGFloat = 3.0 / 2.0
-    let autoplay: Bool
-    @State private var player: AVPlayer?
-    @State private var reachedEnd = false
-
-    init(course: GuideCourse, autoplay: Bool) {
-        self.autoplay = autoplay
-        let recording = Self.recordingURL(for: course).map(AVPlayer.init(url:))
-        recording?.allowsExternalPlayback = false
-        _player = State(initialValue: recording)
-    }
-
-    static func recordingURL(for course: GuideCourse) -> URL? {
-        L10n.resources.url(forResource: "tutorial-\(course.rawValue)", withExtension: "mp4")
-    }
+    let course: GuideCourse
 
     var body: some View {
         Group {
-            if let player {
-                Button { togglePlayback(player) } label: {
-                    TutorialPlayerView(player: player)
-                        .aspectRatio(Self.recordingAspectRatio, contentMode: .fit)
-                        .contentShape(.rect(cornerRadius: 10))
-                }
-                .buttonStyle(TutorialPlaybackButtonStyle())
-                .focusEffectDisabled()
-                .accessibilityLabel(L10n.string("播放、暂停或重播教程影片"))
-                .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime,
-                                                               object: player.currentItem)) { _ in
-                    reachedEnd = true
-                }
+            if let url = L10n.resources.url(forResource: "tutorial-\(course.rawValue)", withExtension: "mp4") {
+                TutorialPlayerView(url: url)
+                    .aspectRatio(Self.recordingAspectRatio, contentMode: .fit)
+                    .accessibilityHidden(true)
             } else {
                 ContentUnavailableView(L10n.string("无法播放教程影片"), systemImage: "play.rectangle")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            if autoplay { player?.play() }
-        }
-        .onDisappear { player?.pause() }
-    }
-
-    private func togglePlayback(_ player: AVPlayer) {
-        if player.timeControlStatus != .paused {
-            player.pause()
-        } else {
-            if reachedEnd {
-                player.seek(to: .zero)
-                reachedEnd = false
-            }
-            player.play()
-        }
-    }
-}
-
-private struct TutorialPlaybackButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        // Use the same surface when hovered, focused or pressed.
-        configuration.label
     }
 }
 
 private struct TutorialPlayerView: NSViewRepresentable {
-    let player: AVPlayer
+    let url: URL
 
     func makeNSView(context: Context) -> TutorialVideoSurface {
-        TutorialVideoSurface()
+        let view = TutorialVideoSurface()
+        view.play(url)
+        return view
     }
 
-    func updateNSView(_ view: TutorialVideoSurface, context: Context) {
-        view.setPlayer(player)
+    // TutorialSheet keys the recording by course, so a new clip gets a new surface.
+    func updateNSView(_ view: TutorialVideoSurface, context: Context) {}
+
+    static func dismantleNSView(_ view: TutorialVideoSurface, coordinator: ()) {
+        view.stop()
     }
 }
 
-private final class TutorialVideoSurface: NSView {
+final class TutorialVideoSurface: NSView {
     private let video = AVPlayerLayer()
     private var readiness: NSKeyValueObservation?
 
@@ -150,11 +109,24 @@ private final class TutorialVideoSurface: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func setPlayer(_ player: AVPlayer) {
-        guard video.player !== player else { return }
+    private(set) var looper: AVPlayerLooper?
+
+    func stop() {
+        video.player?.pause()
+        looper?.disableLooping()
+        looper = nil
+        readiness?.invalidate()
+        video.player = nil
+    }
+
+    func play(_ url: URL) {
+        let player = AVQueuePlayer()
+        player.allowsExternalPlayback = false
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
         readiness?.invalidate()
         video.opacity = 0
         video.player = player
+        player.play()
         readiness = video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
             DispatchQueue.main.async {
                 guard let self else { return }

@@ -22,7 +22,7 @@ struct CalendarTodoBar: View {
             if item.hasProject {
                 Image(systemName: "folder.fill").font(.system(size: 7)).foregroundStyle(.secondary)
             }
-            CalendarTaskStatusTitle(title: item.title, isCompleted: item.isCompleted).lineLimit(1)
+            TodoStatusTitle(title: item.title, isCompleted: item.isCompleted).lineLimit(1)
         }
         .font(.caption2)
         .foregroundStyle(item.isCompleted ? .secondary : .primary)

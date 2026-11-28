@@ -67,7 +67,7 @@ final class TodoPersistenceTests: XCTestCase {
             snapshot.items = [TodoItem(title: "Revision \(index)")]
             try await writer.save(snapshot)
         }
-        let directory = file.deletingLastPathComponent().appendingPathComponent("Backups")
+        let directory = file.deletingLastPathComponent().appendingPathComponent("Backups/Automatic")
         let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         XCTAssertEqual(backups.count, 5)
         let expected = try XCTUnwrap(backups.compactMap { url -> TodoSnapshot? in
@@ -80,7 +80,7 @@ final class TodoPersistenceTests: XCTestCase {
             let value = try JSONDecoder().decode(TodoSnapshot.self, from: data)
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: value == expected ? 2_000_000_000 : 1_700_000_000)], ofItemAtPath: url.path)
         }
-        let broken = directory.appendingPathComponent("damaged.json")
+        let broken = directory.appendingPathComponent("todos-9999999999999-\(UUID()).json")
         try Data("invalid".utf8).write(to: broken)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_100_000_000)], ofItemAtPath: broken.path)
         try Data("invalid primary".utf8).write(to: file)
@@ -89,6 +89,57 @@ final class TodoPersistenceTests: XCTestCase {
         XCTAssertNil(loaded.snapshot)
         XCTAssertEqual(loaded.recoverySnapshot, expected)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "invalid primary")
+    }
+
+    @MainActor
+    func testMissingPrimaryRecoversAutomaticAndLegacyBackupsWithoutWritingUntilConfirmed() async throws {
+        let file = try file()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let manager = FileManager.default
+        let root = file.deletingLastPathComponent().appendingPathComponent("Backups")
+        let automatic = root.appendingPathComponent("Automatic")
+        try manager.createDirectory(at: automatic, withIntermediateDirectories: true)
+        for directory in [root, automatic] {
+            let snapshot = TodoSnapshot(items: [TodoItem(title: directory.lastPathComponent)], projects: [], tags: [], settings: AppSettings())
+            let backup = directory.appendingPathComponent("todos-1234567890000-\(UUID()).json")
+            try JSONEncoder().encode(snapshot).write(to: backup)
+            let store = TodoStore(fileURL: file)
+            XCTAssertFalse(store.isNewInstallation)
+            XCTAssertTrue(store.isReadOnly)
+            XCTAssertEqual(store.items, snapshot.items)
+            XCTAssertFalse(store.upsert(TodoItem(title: "Blocked")))
+            XCTAssertFalse(manager.fileExists(atPath: file.path))
+            await store.restoreLatestBackupNow()
+            XCTAssertFalse(store.isReadOnly)
+            XCTAssertEqual(TodoPersistence.load(from: file).snapshot, snapshot)
+            try manager.removeItem(at: file)
+            try manager.removeItem(at: backup)
+        }
+    }
+
+    func testRotationKeepsManualFilesDirectoriesAndSymbolicLinks() async throws {
+        let file = try file()
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: file.deletingLastPathComponent()) }
+        let root = file.deletingLastPathComponent().appendingPathComponent("Backups")
+        let automatic = root.appendingPathComponent("Automatic")
+        let manualFolder = automatic.appendingPathComponent("todos-100-\(UUID()).json")
+        try manager.createDirectory(at: manualFolder, withIntermediateDirectories: true)
+        let manual = root.appendingPathComponent("todos-100-\(UUID()).json")
+        let note = automatic.appendingPathComponent("note.txt")
+        let link = automatic.appendingPathComponent("todos-100-\(UUID()).json")
+        let data = Data("user-owned".utf8)
+        for url in [manual, note] { try data.write(to: url) }
+        try manager.createSymbolicLink(at: link, withDestinationURL: manual)
+        let writer = TodoPersistence(fileURL: file)
+        for revision in 0..<9 {
+            try await writer.save(TodoSnapshot(items: [TodoItem(title: "Revision \(revision)")], projects: [], tags: [], settings: AppSettings()))
+        }
+        XCTAssertEqual(try Data(contentsOf: manual), data)
+        XCTAssertEqual(try Data(contentsOf: note), data)
+        XCTAssertEqual(try manager.destinationOfSymbolicLink(atPath: link.path), manual.path)
+        XCTAssertTrue(manager.fileExists(atPath: manualFolder.path))
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: automatic.path).count, 8)
     }
 
     func testDuplicateProjectAndTagIDsAreRejectedBeforeBuildingIndexes() throws {

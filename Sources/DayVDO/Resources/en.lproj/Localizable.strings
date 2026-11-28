@@ -58,7 +58,7 @@
 "待办" = "To-Dos";
 "显示已完成的待办" = "Show completed to-dos";
 "默认重要度" = "Default importance";
-"删除前询问" = "Confirm before deleting";
+"删除待办前询问" = "Confirm before deleting to-dos";
 "每周从星期一开始" = "Start week on Monday";
 "关于" = "About";
 "应用" = "App";
@@ -137,9 +137,9 @@
 "无法读取待办数据" = "Unable to Read To-Do Data";
 "恢复最近备份" = "Restore Latest Backup";
 "以空白数据继续" = "Continue with Empty Data";
-"主数据文件已损坏。DayVDO 已保留原文件；取消后应用将保持只读。" = "The main data file is damaged. DayVDO kept the original; if you cancel, the app will remain read-only.";
+"无法读取主数据文件。取消后应用将保持只读。" = "The main data file could not be read. Cancel to stay in read-only mode.";
 "确认以空白数据继续？" = "Continue with Empty Data?";
-"现有损坏文件会被保留，但当前内容将替换为空白数据。" = "The damaged file will be kept, but the current content will be replaced with empty data.";
+"将使用空白数据重新开始。如有损坏的主文件，它会被保留。" = "Start again with empty data. Any damaged main file will be preserved.";
 "数据需要恢复；处理前应用保持只读。" = "The data needs recovery; the app will remain read-only until then.";
 "无法保存更改：%@" = "Unable to save changes: %@";
 "重试" = "Retry";
@@ -501,7 +501,8 @@
 "点击「使用教程」右边的「打开」，就能重看本教程或选择进阶教程。" = "Click Open beside Tutorials to revisit this guide or choose an advanced tutorial.";
 "跳过" = "Skip";
 "更多操作" = "More Actions";
-"播放、暂停或重播教程影片" = "Play, pause, or replay the tutorial video";
+"播放教程影片" = "Play tutorial video";
+"重播教程影片" = "Replay tutorial video";
 
 "自己选择教程" = "Choose a Tutorial";
 "教程调试" = "Tutorial Debug";

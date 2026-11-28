@@ -99,7 +99,7 @@ final class TodoStore: ObservableObject {
 
     private let persistenceWriter: TodoPersistence
     private var itemsByProject: [UUID: [TodoItem]] = [:]
-    private var itemsByID: [UUID: TodoItem] = [:]
+    private var itemPositions: [UUID: Int] = [:]
     private var projectSummaries: [UUID: ProjectSummary] = [:]
     private var projectsByID: [UUID: TodoProject] = [:]
     private var tagsByID: [UUID: TaskTag] = [:]
@@ -183,7 +183,7 @@ final class TodoStore: ObservableObject {
     }
 
     private static func migrateLegacyDataIfNeeded(to destination: URL) {
-        guard !FileManager.default.fileExists(atPath: destination.path) else { return }
+        guard isNewDataLocation(destination) else { return }
         let legacyURL = destination.deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("Daymark", isDirectory: true)
@@ -247,7 +247,7 @@ final class TodoStore: ObservableObject {
     func upsertSchedule(_ schedule: DaySchedule) -> Bool {
         guard schedule.isValid else { return false }
         if let id = schedule.todoID {
-            guard itemsByID[id] != nil else { return false }
+            guard itemPositions[id] != nil else { return false }
         }
         var normalized = schedule
         if case .independent(let title, let notes) = normalized.content {
@@ -481,7 +481,7 @@ final class TodoStore: ObservableObject {
 
     func item(withID id: UUID?) -> TodoItem? {
         guard let id else { return nil }
-        return itemsByID[id]
+        return itemPositions[id].map { items[$0] }
     }
 
     func tagUsageCount(_ tag: TaskTag) -> Int {
@@ -498,7 +498,7 @@ final class TodoStore: ObservableObject {
 
     @discardableResult
     func toggle(_ item: TodoItem) -> Bool {
-        guard let current = itemsByID[item.id] else { return false }
+        guard let current = self.item(withID: item.id) else { return false }
         let nextStatus: TodoItem.Status = current.isCompleted
             ? current.previousIncompleteStatus
             : .completed
@@ -507,7 +507,7 @@ final class TodoStore: ObservableObject {
 
     @discardableResult
     func setStatus(_ status: TodoItem.Status, for item: TodoItem) -> Bool {
-        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return false }
+        guard let index = itemPositions[item.id] else { return false }
         let current = items[index]
         guard current.status != status else { return false }
 
@@ -518,19 +518,16 @@ final class TodoStore: ObservableObject {
         case .completed: actionName = L10n.string("标记为已完成")
         }
 
-        return performUndoable(actionName) {
-            if status == .completed {
-                if items[index].status != .completed {
-                    items[index].previousIncompleteStatus = items[index].status
-                }
-                items[index].status = .completed
-                items[index].completedAt = .now
-            } else {
-                items[index].status = status
-                items[index].previousIncompleteStatus = status
-                items[index].completedAt = nil
-            }
+        var updated = current
+        if status == .completed {
+            updated.previousIncompleteStatus = current.status
+            updated.completedAt = .now
+        } else {
+            updated.previousIncompleteStatus = status
+            updated.completedAt = nil
         }
+        updated.status = status
+        return performUndoable(actionName, statusChangeAt: index) { items[index] = updated }
     }
 
     @discardableResult
@@ -569,12 +566,13 @@ final class TodoStore: ObservableObject {
 
     func items(in project: TodoProject) -> [TodoItem] {
         // Callers can retain an older project value across an edit or undo.
-        guard project.usesManualTaskOrder == projectsByID[project.id]?.usesManualTaskOrder else {
-            let children = itemsByProject[project.id] ?? []
-            return children.sorted(by: project.usesManualTaskOrder
-                ? areProjectItemsManuallyOrdered : areProjectItemsInDefaultOrder)
-        }
-        return orderedProjectItems[project.id] ?? []
+        let usesCurrentOrder = project.usesManualTaskOrder == projectsByID[project.id]?.usesManualTaskOrder
+        if usesCurrentOrder, let cached = orderedProjectItems[project.id] { return cached }
+        guard let children = itemsByProject[project.id] else { return [] }
+        let sorted = children.sorted(by: project.usesManualTaskOrder
+            ? areProjectItemsManuallyOrdered : areProjectItemsInDefaultOrder)
+        if usesCurrentOrder { orderedProjectItems[project.id] = sorted }
+        return sorted
     }
 
     func newItem(startDate: Date? = nil, dueDate: Date? = nil, in project: TodoProject? = nil) -> TodoItem {
@@ -784,10 +782,10 @@ final class TodoStore: ObservableObject {
             }
             return copy
         }
-        let validItems = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let validItemIDs = Set(items.lazy.map(\.id))
         schedules = snapshot.schedules.filter { schedule in
             guard let id = schedule.todoID else { return true }
-            return validItems[id] != nil
+            return validItemIDs.contains(id)
         }
         settings = preservingSettings ? currentSettings : snapshot.settings
     }
@@ -825,21 +823,23 @@ final class TodoStore: ObservableObject {
     }
 
     @discardableResult
-    private func performUndoable(_ actionName: String, mutation: () -> Void) -> Bool {
+    private func performUndoable(_ actionName: String, statusChangeAt index: Int? = nil, mutation: () -> Void) -> Bool {
         guard canModify else { return false }
         let before = currentSnapshot()
         isLoading = true
         mutation()
         isLoading = false
-        let after = currentSnapshot()
-        // A mutation can assign and then normalize back to its original value.
-        // Decide the actual changes before invalidating any derived cache.
-        itemIndexDirty = before.items != after.items
-        projectIndexDirty = before.projects != after.projects
-        tagIndexDirty = before.tags != after.tags
-        scheduleIndexDirty = before.schedules != after.schedules
-        guard before != after else { return false }
-        rebuildIndexes()
+        if let index {
+            updateStatusIndexes(previous: before.items[index], at: index)
+        } else {
+            let after = currentSnapshot()
+            itemIndexDirty = before.items != after.items
+            projectIndexDirty = before.projects != after.projects
+            tagIndexDirty = before.tags != after.tags
+            scheduleIndexDirty = before.schedules != after.schedules
+            guard before != after else { return false }
+            rebuildIndexes()
+        }
 
         if !isApplyingUndo, let undoManager {
             undoManager.registerUndo(withTarget: self) { target in
@@ -872,16 +872,54 @@ final class TodoStore: ObservableObject {
         scheduleSave()
     }
 
+    private func updateStatusIndexes(previous: TodoItem, at position: Int) {
+        let item = items[position]
+        let completionChanged = item.isCompleted != previous.isCompleted
+        if let index = orderedItems.firstIndex(where: { $0.id == item.id }) {
+            if completionChanged {
+                orderedItems.remove(at: index)
+                // Keep the source-array order for tasks with identical sort keys,
+                // matching the stable sort used by a full rebuild and by reload.
+                let insertion = orderedItems.firstIndex { other in
+                    if Self.areInIncreasingOrder(item, other) { return true }
+                    if Self.areInIncreasingOrder(other, item) { return false }
+                    return position < itemPositions[other.id, default: .max]
+                } ?? orderedItems.endIndex
+                orderedItems.insert(item, at: insertion)
+            } else {
+                orderedItems[index] = item
+            }
+        }
+        if let id = item.projectID {
+            if let index = itemsByProject[id]?.firstIndex(where: { $0.id == item.id }) {
+                itemsByProject[id]?[index] = item
+            }
+            // Neither project ordering policy uses task status.
+            if let index = orderedProjectItems[id]?.firstIndex(where: { $0.id == item.id }) {
+                orderedProjectItems[id]?[index] = item
+            }
+            if completionChanged {
+                let wasCompleted = projectSummaries[id]?.isCompleted
+                projectSummaries[id]?.completed += item.isCompleted ? 1 : -1
+                if wasCompleted != projectSummaries[id]?.isCompleted { sortProjects() }
+            }
+        }
+        itemIndexDirty = false
+        contentRevision &+= 1
+        dateContentRevision &+= 1
+        timelineContentRevision &+= 1
+    }
+
     private func rebuildIndexes() {
         guard itemIndexDirty || projectIndexDirty || tagIndexDirty || scheduleIndexDirty else { return }
         let datesChanged = itemIndexDirty || tagIndexDirty
         let timelineChanged = datesChanged || scheduleIndexDirty
         if itemIndexDirty {
             itemsByProject = [:]
-            itemsByID = [:]
+            itemPositions = [:]
             projectSummaries = [:]
-            for item in items {
-                itemsByID[item.id] = item
+            for (position, item) in items.enumerated() {
+                itemPositions[item.id] = position
                 if let id = item.projectID {
                     itemsByProject[id, default: []].append(item)
                     projectSummaries[id, default: ProjectSummary()].total += 1
@@ -894,15 +932,10 @@ final class TodoStore: ObservableObject {
             projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
         }
         if itemIndexDirty || projectIndexDirty {
-            orderedProjectItems = itemsByProject.mapValues { children in
-                let manual = children.first?.projectID.flatMap { projectsByID[$0] }?.usesManualTaskOrder == true
-                return children.sorted(by: manual ? areProjectItemsManuallyOrdered : areProjectItemsInDefaultOrder)
-            }
-            orderedProjects = projects.sorted {
-                if projectIsCompleted($0) != projectIsCompleted($1) { return !projectIsCompleted($0) }
-                if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
-                return $0.createdAt < $1.createdAt
-            }
+            // Today and Calendar need project counts, but not each project's
+            // child order. Sort and retain that order on its first actual use.
+            orderedProjectItems.removeAll(keepingCapacity: true)
+            sortProjects()
             tagUsageCounts = [:]
             for item in items {
                 if let id = item.tagID { tagUsageCounts[id, default: 0] += 1 }
@@ -934,7 +967,9 @@ final class TodoStore: ObservableObject {
                     scheduledMinutesByTodo[id, default: 0] += schedule.durationMinutes
                 }
             }
-            for id in schedulesByTodo.keys {
+            // A single time block is already ordered. Avoid a mutating sort
+            // for every to-do when reconstructing a large library at launch.
+            for (id, blocks) in schedulesByTodo where blocks.count > 1 {
                 schedulesByTodo[id]?.sort {
                     if $0.startDay != $1.startDay { return $0.startDay < $1.startDay }
                     return $0.startMinute < $1.startMinute
@@ -948,6 +983,14 @@ final class TodoStore: ObservableObject {
         contentRevision &+= 1
         if datesChanged { dateContentRevision &+= 1 }
         if timelineChanged { timelineContentRevision &+= 1 }
+    }
+
+    private func sortProjects() {
+        orderedProjects = projects.sorted {
+            if projectIsCompleted($0) != projectIsCompleted($1) { return !projectIsCompleted($0) }
+            if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+            return $0.createdAt < $1.createdAt
+        }
     }
 
     static func areInIncreasingOrder(_ lhs: TodoItem, _ rhs: TodoItem) -> Bool {

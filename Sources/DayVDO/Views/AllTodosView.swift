@@ -68,8 +68,6 @@ struct AllTodosView: View {
             var query: String
             var filter: TodoFilterState
             var showCompleted: Bool
-            var expanded: Set<UUID>
-            var rendered: Set<UUID>
             var today: LocalDay
             var startsOnMonday = true
             var locale: String
@@ -78,46 +76,18 @@ struct AllTodosView: View {
 
         private var key: Key?
         private var snapshot: PresentationSnapshot?
-        private var heightContext: HeightContext?
         fileprivate let heightStorage = ProjectHeightStorage()
         private(set) var heightGeneration = 0
 
-        private struct HeightContext: Equatable {
-            var revision: UInt64
-            var query: String
-            var filter: TodoFilterState
-            var showCompleted: Bool
-            var today: LocalDay
-            var startsOnMonday: Bool
-            var locale: String
-            var dynamicTypeSize: DynamicTypeSize
-
-            init(_ key: Key) {
-                revision = key.revision
-                query = key.query
-                filter = key.filter
-                showCompleted = key.showCompleted
-                today = key.today
-                startsOnMonday = key.startsOnMonday
-                locale = key.locale
-                dynamicTypeSize = key.dynamicTypeSize
-            }
-        }
-
         func value(for key: Key, build: () -> PresentationSnapshot) -> PresentationSnapshot {
-            let context = HeightContext(key)
-            if heightContext != context {
-                heightContext = context
-                heightStorage.clear()
-                heightGeneration &+= 1
-            }
             if self.key == key, let snapshot { return snapshot }
+            heightStorage.clear()
+            heightGeneration &+= 1
             let result = build()
             self.key = key
             snapshot = result
             return result
         }
-
     }
 
     @EnvironmentObject private var store: TodoStore
@@ -169,7 +139,6 @@ struct AllTodosView: View {
         let presentation = presentationCache.value(for: .init(
             revision: store.contentRevision, query: query, filter: filter,
             showCompleted: store.settings.showCompleted,
-            expanded: visualExpandedProjectIDs, rendered: renderedProjectIDs,
             today: today, startsOnMonday: store.settings.startWeekOnMonday, locale: L10n.locale.identifier,
             dynamicTypeSize: dynamicTypeSize
         ), build: makePresentationSnapshot)
@@ -178,17 +147,17 @@ struct AllTodosView: View {
             // The lazy stack still unloads offscreen rows and preserves measured project heights.
             LazyVStack(spacing: 0) {
                 ForEach(presentation.topLevelEntries) { entry in
-                    switch entry {
-                    case .project(let project):
-                        projectRow(
-                            project,
-                            children: presentation.childrenByProject[project.id] ?? []
-                        )
-                        .transition(.opacity)
-                    case .todo(let item):
-                        topLevelTodoRow(item)
-                            .transition(.opacity)
+                    // One concrete row per entry lets the lazy stack resolve IDs
+                    // without instantiating both branches for every task.
+                    VStack(spacing: 0) {
+                        switch entry {
+                        case .project(let project):
+                            projectRow(project, children: presentation.childrenByProject[project.id])
+                        case .todo(let item):
+                            topLevelTodoRow(item)
+                        }
                     }
+                    .transition(.opacity)
                 }
             }
             .padding(.top, 10)
@@ -303,7 +272,7 @@ struct AllTodosView: View {
         }
     }
 
-    private func projectRow(_ project: TodoProject, children: [TodoItem]) -> some View {
+    private func projectRow(_ project: TodoProject, children filteredChildren: [TodoItem]?) -> some View {
         let expanded = isExpanded(project)
 
         return VStack(spacing: 0) {
@@ -311,6 +280,7 @@ struct AllTodosView: View {
                 .padding(.horizontal, TopLevelTodoRowMetrics.listHorizontalInset)
 
             if hasActiveFiltering || expanded || renderedProjectIDs.contains(project.id) {
+                let children = filteredChildren ?? store.items(in: project).filter { store.settings.showCompleted || !$0.isCompleted }
                 CollapsibleProjectRowLayout(
                     progress: expanded ? 1 : 0,
                     projectID: project.id,
@@ -522,11 +492,8 @@ struct AllTodosView: View {
         var projectEntries: [TopLevelEntry] = []
 
         for project in store.projects {
-            let needsChildren = hasActiveFiltering
-                || isExpanded(project)
-                || renderedProjectIDs.contains(project.id)
-            let children = needsChildren ? filteredChildren(in: project, criteria: criteria) : []
-            if needsChildren { childrenByProject[project.id] = children }
+            let children = hasActiveFiltering ? filteredChildren(in: project, criteria: criteria) : []
+            if hasActiveFiltering { childrenByProject[project.id] = children }
 
             let isVisible: Bool
             if !hasActiveFiltering {

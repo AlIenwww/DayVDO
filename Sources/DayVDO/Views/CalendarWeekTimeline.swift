@@ -373,7 +373,7 @@ struct CalendarWeekTimeline: View {
                         if schedule.startDay != day || schedule.endMinute > 1440 {
                             Image(systemName: schedule.startDay != day ? "arrow.turn.down.right" : "arrow.turn.up.right")
                         }
-                        CalendarTaskStatusTitle(title: SchedulePresentation.title(schedule, store: store),
+                        TodoStatusTitle(title: SchedulePresentation.title(schedule, store: store),
                             isCompleted: todo?.isCompleted == true).font(.caption.weight(.medium)).lineLimit(1)
                     }
                     if height >= 40 { Text(SchedulePresentation.time(schedule)).font(.caption2).lineLimit(1) }

@@ -316,7 +316,7 @@ private struct ScheduleDetailsView: View {
                 if showsCalendarStatus {
                     CalendarTaskStatusIcon(status: todo.status, animates: statusAnimation != nil)
                 } else {
-                    TodoStatusIcon(status: todo.status)
+                    TodoStatusIcon(status: todo.status, animation: statusAnimation)
                 }
                 Text(L10n.string(todo.status.title)).contentTransition(.opacity)
             }
@@ -333,6 +333,7 @@ private struct ScheduleDetailsView: View {
     }
 
     private var statusAnimation: Animation? {
-        showsCalendarStatus ? store.settings.calendarTaskStatusAnimation(reduceMotion: reduceMotion) : nil
+        showsCalendarStatus ? store.settings.calendarTaskStatusAnimation(reduceMotion: reduceMotion)
+            : store.settings.completionAnimation(reduceMotion: reduceMotion)
     }
 }

@@ -29,6 +29,10 @@ extension AppSettings {
         !reduceMotion && animates(effect) ? animation : nil
     }
 
+    func completionAnimation(reduceMotion: Bool) -> Animation? {
+        animation(.snappy(duration: 0.18), for: .completion, reduceMotion: reduceMotion)
+    }
+
     func allTodosListAnimation(reduceMotion: Bool) -> Animation? {
         animation(.easeInOut(duration: 0.22), for: .allTodosList, reduceMotion: reduceMotion)
     }

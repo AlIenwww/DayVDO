@@ -142,6 +142,7 @@ private final class DateConfirmationProbe {
 }
 
 private struct DateConfirmationHarness: View {
+    @EnvironmentObject private var store: TodoStore
     let day: LocalDay
     @Bindable var probe: DateConfirmationProbe
     @State private var presentation: SchedulePopoverRequest?
@@ -151,7 +152,9 @@ private struct DateConfirmationHarness: View {
             DayTimelineView(day: day, hourHeight: .constant(90), restoredScrollMinute: .constant(480), now: day.date(),
                 presentation: $presentation, create: { _, _, _ in }, dropTodo: { _, _, _ in }, editTodo: { _ in }, activityChanged: { _ in })
             Divider()
-            PlanningTodoPanel(day: day, today: day, edit: { _ in }).frame(width: 280)
+            PlanningTodoPanel(day: day, today: day, sections: PlanningTodoPanelPolicy.sections(
+                items: store.planningItems(on: day, today: day), schedules: store.schedules(on: day),
+                showCompleted: store.settings.showCompleted), expandedSections: .constant(Set(PlanningTodoSectionKind.allCases)), edit: { _ in }).frame(width: 280)
         }
         .editorEscapeDismissal(enabled: probe.request == nil) { probe.parentClosed = true }
         .dateChangeConfirmation($probe.request) { probe.saved = $0 }

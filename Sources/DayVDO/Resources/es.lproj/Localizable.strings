@@ -12,7 +12,7 @@
 "添加待办，开始规划接下来的事情。"="Añade una tarea para empezar a planificar."; "请尝试其他关键词或筛选条件。"="Prueba otra palabra clave o filtro."; "搜索待办"="Buscar tareas"; "筛选"="Filtrar";
 "今天暂无待办"="No hay tareas para hoy"; "给今天留下一件值得完成的小事。"="Añade algo que merezca la pena completar hoy.";
 "待完成 · %lld"="Pendientes · %lld"; "已完成 · %lld"="Completadas · %lld"; "完成 %lld / %lld"="Completadas %lld / %lld";
-"待办"="Tareas"; "显示已完成的待办"="Mostrar tareas completadas"; "默认重要度"="Importancia predeterminada"; "删除前询问"="Confirmar antes de eliminar";
+"待办"="Tareas"; "显示已完成的待办"="Mostrar tareas completadas"; "默认重要度"="Importancia predeterminada"; "删除待办前询问" = "Confirmar antes de eliminar tareas";
 "每周从星期一开始"="Empezar la semana el lunes"; "关于"="Acerca de"; "应用"="App"; "版本"="Versión";
 "一款专注、原生且尊重系统外观的 macOS 待办应用。"="Una app de tareas nativa y sencilla para macOS que respeta la apariencia del sistema.";
 "标记为未完成"="Marcar como pendiente"; "标记为已完成"="Marcar como completada"; "有备注"="Tiene notas"; "编辑"="Editar"; "删除"="Eliminar"; "删除“%@”？"="¿Eliminar «%@»?"; "此操作无法撤销。"="Esta acción no se puede deshacer.";
@@ -55,9 +55,9 @@
 "无法读取待办数据" = "No se pueden leer los datos";
 "恢复最近备份" = "Restaurar copia reciente";
 "以空白数据继续" = "Continuar sin datos";
-"主数据文件已损坏。DayVDO 已保留原文件；取消后应用将保持只读。" = "El archivo principal está dañado. DayVDO lo ha conservado; si cancelas, la app seguirá en modo de solo lectura.";
+"无法读取主数据文件。取消后应用将保持只读。" = "No se pudo leer el archivo de datos principal. Cancela para seguir en modo de solo lectura.";
 "确认以空白数据继续？" = "¿Continuar sin datos?";
-"现有损坏文件会被保留，但当前内容将替换为空白数据。" = "El archivo dañado se conservará, pero el contenido actual se sustituirá por datos vacíos.";
+"将使用空白数据重新开始。如有损坏的主文件，它会被保留。" = "Empezar con datos vacíos. Si hay un archivo principal dañado, se conservará.";
 "数据需要恢复；处理前应用保持只读。" = "Los datos necesitan recuperación; hasta entonces la app será de solo lectura.";
 "无法保存更改：%@" = "No se pueden guardar los cambios: %@";
 "重试" = "Reintentar";
@@ -419,7 +419,8 @@
 "点击「使用教程」右边的「打开」，就能重看本教程或选择进阶教程。" = "Pulsa «Abrir» junto a «Tutoriales» para repetir esta guía o elegir una más avanzada.";
 "跳过" = "Omitir";
 "更多操作" = "Más acciones";
-"播放、暂停或重播教程影片" = "Reproducir, pausar o volver a ver el tutorial";
+"播放教程影片" = "Reproducir el vídeo del tutorial";
+"重播教程影片" = "Volver a reproducir el vídeo";
 
 "自己选择教程" = "Elegir un tutorial";
 "教程调试" = "Depuración de tutoriales";

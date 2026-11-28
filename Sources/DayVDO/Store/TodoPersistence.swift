@@ -16,7 +16,6 @@ actor TodoPersistence {
 
     static func load(from fileURL: URL) -> TodoLoadResult {
         let manager = FileManager.default
-        guard manager.fileExists(atPath: fileURL.path) else { return TodoLoadResult() }
         if let data = try? Data(contentsOf: fileURL),
            let snapshot = try? JSONDecoder().decode(TodoSnapshot.self, from: data) {
             return TodoLoadResult(snapshot: snapshot)
@@ -24,7 +23,10 @@ actor TodoPersistence {
 
         let backupDirectory = fileURL.deletingLastPathComponent()
             .appendingPathComponent("Backups", isDirectory: true)
-        let candidates = backupFiles(in: backupDirectory, manager: manager)
+        let automatic = backupDirectory.appendingPathComponent("Automatic", isDirectory: true)
+        let backupRootIsLink = (try? backupDirectory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        let candidates = (backupRootIsLink ? [] : backupFiles(in: automatic) + backupFiles(in: backupDirectory))
+            .sorted { $0.modified > $1.modified }
         for candidate in candidates {
             guard let data = try? Data(contentsOf: candidate.url),
                   let recovery = try? JSONDecoder().decode(TodoSnapshot.self, from: data) else {
@@ -36,7 +38,10 @@ actor TodoPersistence {
                 failedPrimary: true
             )
         }
-        return TodoLoadResult(failedPrimary: true)
+        let priorData = manager.fileExists(atPath: fileURL.path)
+            || manager.fileExists(atPath: backupDirectory.path)
+            || manager.fileExists(atPath: fileURL.deletingLastPathComponent().appendingPathComponent("Corrupt").path)
+        return TodoLoadResult(failedPrimary: priorData)
     }
 
     func save(_ snapshot: TodoSnapshot, generation: UInt64 = 0) throws {
@@ -72,23 +77,39 @@ actor TodoPersistence {
     }
 
     private func createBackup(from data: Data) throws {
-        let directory = fileURL.deletingLastPathComponent()
-            .appendingPathComponent("Backups", isDirectory: true)
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let root = fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        let directory = root.appendingPathComponent("Automatic", isDirectory: true)
+        for folder in [root, directory] {
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+        }
         let destination = directory.appendingPathComponent("todos-\(Self.timestamp()).json")
         try data.write(to: destination, options: .atomic)
 
-        for backup in Self.backupFiles(in: directory, manager: fileManager).dropFirst(5) {
+        let snapshots = Self.backupFiles(in: directory).sorted { $0.modified > $1.modified }
+        for backup in snapshots.dropFirst(5) {
             try? fileManager.removeItem(at: backup.url)
         }
     }
 
-    private static func backupFiles(in directory: URL, manager: FileManager) -> [(url: URL, modified: Date?)] {
-        let urls = (try? manager.contentsOfDirectory(at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
-        return urls.map { url in
-            (url: url, modified: (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate)
-        }.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+    private static func backupFiles(in directory: URL) -> [(url: URL, modified: Date)] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              let urls = try? FileManager.default.contentsOfDirectory(at: directory,
+                  includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]) else { return [] }
+        return urls.compactMap { url in
+            let name = url.deletingPathExtension().lastPathComponent
+            let parts = name.split(separator: "-", maxSplits: 2, omittingEmptySubsequences: false)
+            guard url.pathExtension == "json", parts.count == 3, parts[0] == "todos",
+                  !parts[1].isEmpty, parts[1].utf8.allSatisfy({ (48...57).contains($0) }),
+                  UUID(uuidString: String(parts[2])) != nil,
+                  let values = try? url.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+            return (url, values.contentModificationDate ?? .distantPast)
+        }
     }
 
     nonisolated private static func timestamp() -> String {

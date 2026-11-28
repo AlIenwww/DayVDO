@@ -16,37 +16,29 @@ struct ProjectTaskList: View {
     @StateObject var drag = ProjectTaskDragSession()
 
     var body: some View {
-        let items = drag.orderedChildren(children)
-        let offsets = drag.offsets(for: children, ordered: items)
         let childIDs = children.map(\.id)
-        ProjectTaskStackLayout(context: .init(
-            revision: store.contentRevision, ids: childIDs, today: today,
-            locale: L10n.locale.identifier, dynamicTypeSize: dynamicTypeSize
-        )) {
-            // Keep structural order fixed during hover. Reordering ForEach
-            // relayouts every native row; offsets only move their presentation.
-            ForEach(children) { item in
-                ProjectTaskDragRow(
-                    item: item, isFirst: item.id == items.first?.id,
-                    isLast: item.id == items.last?.id,
-                    isDragging: drag.preview?.itemID == item.id,
-                    today: today, localeIdentifier: L10n.locale.identifier,
-                    project: project, editingItem: $editingItem, drag: drag
-                )
-                .equatable()
-                .offset(y: offsets[item.id, default: 0])
-                .transition(.opacity)
-            }
-            if children.isEmpty {
-                emptyState.transition(.offset(y: 12).combined(with: .opacity))
+        Group {
+            // A small list can retain its natural SwiftUI measurements. Switch
+            // before offscreen drop targets begin dominating expansion time.
+            if children.count > 48 {
+                WindowedProjectRows(children: children, drag: drag) { item, first, last, height in
+                    row(item, first: first, last: last, height: height)
+                } endTarget: { endTarget }
             } else {
-                Color.clear
-                    .frame(height: 20)
-                    .contentShape(Rectangle())
-                    .padding(.leading, 28)
-                    .onDrop(of: [.text], delegate: drag.delegate(
-                        projectID: project.id, targetID: nil, store: store, animation: animation
-                    ))
+                let items = drag.orderedChildren(children)
+                let offsets = drag.offsets(for: children, ordered: items)
+                ProjectTaskStackLayout(context: .init(
+                    revision: store.contentRevision, ids: childIDs, today: today,
+                    locale: L10n.locale.identifier, dynamicTypeSize: dynamicTypeSize
+                )) {
+                    ForEach(children) { item in
+                        row(item, first: item.id == items.first?.id, last: item.id == items.last?.id)
+                            .offset(y: offsets[item.id, default: 0])
+                            .transition(.opacity)
+                    }
+                    if children.isEmpty { emptyState.transition(.offset(y: 12).combined(with: .opacity)) }
+                    else { endTarget }
+                }
             }
         }
         // A committed reorder owns its animation. Only membership changes use the list transition.
@@ -57,6 +49,20 @@ struct ProjectTaskList: View {
         // Filtering or model changes invalidate the captured ordering. Hover
         // itself never changes the store, so this does not interrupt reordering.
         .onChange(of: children) { _, _ in drag.cancel(animation: nil) }
+    }
+
+    private func row(_ item: TodoItem, first: Bool, last: Bool, height: CGFloat? = nil) -> some View {
+        ProjectTaskDragRow(item: item, isFirst: first, isLast: last, height: height,
+            isDragging: drag.preview?.itemID == item.id, today: today, localeIdentifier: L10n.locale.identifier,
+            project: project, editingItem: $editingItem, drag: drag)
+            .equatable()
+    }
+
+    private var endTarget: some View {
+        Color.clear.frame(height: 20).contentShape(Rectangle()).padding(.leading, 28)
+            .onDrop(of: [.text], delegate: drag.delegate(
+                projectID: project.id, targetID: nil, store: store, animation: animation
+            ))
     }
 
     private var emptyState: some View {
@@ -80,6 +86,62 @@ struct ProjectTaskList: View {
 
     private var animation: Animation? {
         store.settings.animation(.spring(duration: 0.32, bounce: 0.16), for: .projectReorder, reduceMotion: reduceMotion)
+    }
+}
+
+/// Every row has a single-line title and an optional single metadata line.
+/// Reserve both row styles at their scaled heights so scrolling to the end
+/// never depends on estimating the size of rows that have not been mounted.
+private struct WindowedProjectRows<Row: View, EndTarget: View>: View {
+    let children: [TodoItem]
+    @ObservedObject var drag: ProjectTaskDragSession
+    @ViewBuilder var row: (TodoItem, Bool, Bool, CGFloat) -> Row
+    @ViewBuilder var endTarget: () -> EndTarget
+    @ScaledMetric(relativeTo: .body) private var titleRowHeight: CGFloat = 32
+    @ScaledMetric(relativeTo: .body) private var detailRowHeight: CGFloat = 48
+    @State private var viewport = CGRect(x: 0, y: 0, width: 0, height: 720)
+
+    private struct Slot: Identifiable {
+        let item: TodoItem
+        let y: CGFloat
+        let height: CGFloat
+        var id: UUID { item.id }
+    }
+
+    var body: some View {
+        let ordered = drag.orderedChildren(children)
+        var y: CGFloat = 0
+        let slots = ordered.map { item in
+            let hasDetails = item.startDay != nil || item.tagID != nil || !item.notes.isEmpty
+                || item.priority != .none || item.urgency != .none
+            let height = hasDetails ? detailRowHeight : titleRowHeight
+            defer { y += height }
+            return Slot(item: item, y: y, height: height)
+        }
+        let visible = viewport.insetBy(dx: 0, dy: -titleRowHeight * 4)
+        let visibleSlots = slots.filter {
+            ($0.y + $0.height >= visible.minY && $0.y <= visible.maxY) || $0.id == drag.preview?.itemID
+        }
+        // Preserve the native source view throughout a drag; only its visual
+        // offset changes when a different drop target is hovered.
+        let mounted = drag.preview == nil ? visibleSlots : slotsInSourceOrder(visibleSlots)
+        ZStack(alignment: .topLeading) {
+            ForEach(mounted) { slot in
+                row(slot.item, slot.id == ordered.first?.id, slot.id == ordered.last?.id, slot.height)
+                    .offset(y: slot.y)
+            }
+            endTarget().offset(y: y)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: y + 20, alignment: .top)
+        .onGeometryChange(for: CGRect?.self, of: { $0.bounds(of: .scrollView) }) { bounds in
+            if let bounds { viewport = bounds }
+        }
+    }
+
+    private func slotsInSourceOrder(_ slots: [Slot]) -> [Slot] {
+        let byID = Dictionary(uniqueKeysWithValues: slots.map { ($0.id, $0) })
+        return children.compactMap { byID[$0.id] }
     }
 }
 
@@ -135,6 +197,7 @@ private struct ProjectTaskDragRow: View, Equatable {
     let item: TodoItem
     let isFirst: Bool
     let isLast: Bool
+    let height: CGFloat?
     let isDragging: Bool
     let today: LocalDay
     let localeIdentifier: String
@@ -144,7 +207,7 @@ private struct ProjectTaskDragRow: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.item == rhs.item && lhs.isFirst == rhs.isFirst && lhs.isLast == rhs.isLast
-            && lhs.isDragging == rhs.isDragging && lhs.today == rhs.today
+            && lhs.height == rhs.height && lhs.isDragging == rhs.isDragging && lhs.today == rhs.today
             && lhs.localeIdentifier == rhs.localeIdentifier && lhs.project == rhs.project
             && lhs.drag === rhs.drag
         // editingItem is the same owner's binding throughout this row's life.
@@ -160,6 +223,7 @@ private struct ProjectTaskDragRow: View, Equatable {
             editingItem = item
         }
         .padding(.horizontal, 10)
+        .frame(height: height)
         .background(Color.secondary.opacity(0.055), in: shape)
         .overlay { shape.stroke(Color.secondary.opacity(0.12), lineWidth: 0.5) }
         .padding(.leading, 28)
@@ -208,7 +272,7 @@ final class ProjectTaskDragSession: ObservableObject {
         rowHeights[id] = height
         // A font/metadata change invalidates the captured offsets, just as a
         // content change does. Ordinary position animation never changes size.
-        if preview != nil, previous != height { cancel(animation: nil) }
+        if preview != nil, let previous, previous != height { cancel(animation: nil) }
     }
 
     func offsets(for children: [TodoItem], ordered: [TodoItem]) -> [UUID: CGFloat] {

@@ -142,7 +142,7 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 settingsToggle("显示已完成的待办", isOn: $store.settings.showCompleted)
                 Divider()
-                settingsToggle("删除前询问", isOn: $store.settings.confirmBeforeDeleting)
+                settingsToggle("删除待办前询问", isOn: $store.settings.confirmBeforeDeleting)
                 Divider()
                 LabeledContent(L10n.string("预计时长单位")) {
                     Picker(L10n.string("预计时长单位"), selection: $store.settings.estimatedDurationUnit) {
@@ -501,6 +501,6 @@ private struct SettingsAboutView: View {
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             // `swift run` launches a bare executable without an Info.plist. The
             // shipped app always takes the version from its bundle above.
-            ?? "0.9.2"
+            ?? "0.9.3"
     }
 }

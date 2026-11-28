@@ -338,7 +338,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         let destination = day.adding(days: 14)
         var reported: LocalDay?
         var input = CalendarWeekDateViewport(week: day, firstDay: day,
-            settledAtDay: { reported = $0 }) { _ in Color.clear }
+            animatesScroll: false, settledAtDay: { reported = $0 }) { _ in Color.clear }
         let coordinator = input.makeCoordinator()
         let view = CalendarWeekNativeViewport(frame: CGRect(x: 0, y: 0, width: 700, height: 500))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -359,30 +359,44 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(reported, destination)
         XCTAssertEqual(view.scroll.contentView.bounds.minX, 54 * 700, accuracy: 1)
+
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        input = CalendarWeekDateViewport(week: day, firstDay: destination,
+            navigationID: UUID(), navigationDay: day, animatesScroll: true,
+            settledAtDay: { reported = $0 }) { _ in Color.clear }
+        coordinator.update(input, environment: EnvironmentValues())
+        try await Task.sleep(for: .milliseconds(60))
+        let intermediate = view.scroll.contentView.bounds.minX
+        XCTAssertGreaterThan(intermediate, 52 * 700)
+        XCTAssertLessThan(intermediate, 54 * 700)
+        coordinator.update(input, environment: EnvironmentValues())
+        try await Task.sleep(for: .milliseconds(310))
+        XCTAssertEqual(reported, day)
+        XCTAssertEqual(view.scroll.contentView.bounds.minX, 52 * 700, accuracy: 1)
     }
 
     func testReleaseStartsSnapImmediatelyAndConsumesResidualMomentum() async throws {
         let (host, window, pager) = try await fixture()
         defer { window.contentView = nil; window.close() }
         let time = ProcessInfo.processInfo.systemUptime
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: time, in: window))
-        _ = pager.route(wheel(dx: -88, dy: 0, phase: 2, at: time + 0.1, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: time, in: window), pressedMouseButtons: 0)
+        _ = pager.route(wheel(dx: -88, dy: 0, phase: 2, at: time + 0.1, in: window), pressedMouseButtons: 0)
         let released = pager.contentView.bounds.minX
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.12, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.12, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "No debounce follows a short flick")
-        _ = pager.route(wheel(dx: -100, dy: 0, phase: 0, momentum: 1, at: time + 0.13, in: window))
+        _ = pager.route(wheel(dx: -100, dy: 0, phase: 0, momentum: 1, at: time + 0.13, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.contentView.bounds.minX, released, accuracy: 0.01)
         try await Task.sleep(for: .milliseconds(25))
         XCTAssertGreaterThan(pager.contentView.bounds.minX, released, "The next display frame advances the snap")
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.14, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.14, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "A duplicate release cannot restart the gesture")
         try await settle(host)
         XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700, accuracy: 1)
 
         let slow = time + 1
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: slow, in: window))
-        _ = pager.route(wheel(dx: -88, dy: 0, phase: 2, at: slow + 0.5, in: window))
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: slow + 0.8, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: slow, in: window), pressedMouseButtons: 0)
+        _ = pager.route(wheel(dx: -88, dy: 0, phase: 2, at: slow + 0.5, in: window), pressedMouseButtons: 0)
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: slow + 0.8, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "Slow release also starts immediately")
         try await settle(host)
         XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700 + 100, accuracy: 1)
@@ -392,28 +406,28 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         let (host, window, pager) = try await fixture()
         defer { window.contentView = nil; window.close() }
         let time = ProcessInfo.processInfo.systemUptime
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: time, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: time, in: window), pressedMouseButtons: 0)
         for index in 1...6 {
-            _ = pager.route(wheel(dx: -50, dy: 0, phase: 2, at: time + Double(index) * 0.01, in: window))
+            _ = pager.route(wheel(dx: -50, dy: 0, phase: 2, at: time + Double(index) * 0.01, in: window), pressedMouseButtons: 0)
         }
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.08, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.08, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .waitingForMomentum)
-        _ = pager.route(wheel(dx: -20, dy: 0, phase: 0, momentum: 1, at: time + 0.09, in: window))
+        _ = pager.route(wheel(dx: -20, dy: 0, phase: 0, momentum: 1, at: time + 0.09, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .momentum)
         try await Task.sleep(for: .milliseconds(45))
         XCTAssertEqual(pager.motion, .momentum, "The missing-momentum fallback cannot pull back active inertia")
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 0, momentum: 3, at: time + 0.2, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 0, momentum: 3, at: time + 0.2, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping)
         try await Task.sleep(for: .milliseconds(25))
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: time + 0.3, in: window))
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: time + 0.3, in: window), pressedMouseButtons: 0)
         let interrupted = pager.contentView.bounds.minX
         XCTAssertEqual(pager.motion, .idle)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(pager.contentView.bounds.minX, interrupted, accuracy: 0.01)
 
         // A long flick for which the OS supplies no inertia starts its snap in 32 ms.
-        _ = pager.route(wheel(dx: -300, dy: 0, phase: 2, at: time + 0.35, in: window))
-        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.4, in: window))
+        _ = pager.route(wheel(dx: -300, dy: 0, phase: 2, at: time + 0.35, in: window), pressedMouseButtons: 0)
+        _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.4, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .waitingForMomentum)
         try await Task.sleep(for: .milliseconds(45))
         XCTAssertEqual(pager.motion, .snapping)
@@ -463,6 +477,8 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
                        point: CGPoint = CGPoint(x: 350, y: 250), at timestamp: TimeInterval? = nil, in window: NSWindow) -> NSEvent {
         let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                             wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0)!
+        // Synthetic scroll input must be independent of the physical keyboard.
+        event.flags = []
         event.timestamp = UInt64((timestamp ?? ProcessInfo.processInfo.systemUptime) * 1_000_000_000)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)

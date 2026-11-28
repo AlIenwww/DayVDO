@@ -49,7 +49,7 @@ final class ProjectTaskDropWindowTests: XCTestCase {
         let store = TodoStore(fileURL: directory.appendingPathComponent("todos.json"))
         let project = TodoProject(title: "Project", usesManualTaskOrder: true)
         store.upsertProject(project)
-        let tasks = (0..<200).map { TodoItem(title: "Task \($0)", projectID: project.id) }
+        let tasks = (0..<200).map { TodoItem(title: "Task \($0)", notes: $0.isMultiple(of: 2) ? "Note" : "", projectID: project.id) }
         for task in tasks { store.upsert(task) }
         let suite = "DayVDO-ProjectDrop-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -75,6 +75,8 @@ final class ProjectTaskDropWindowTests: XCTestCase {
             scroll.reflectScrolledClipView(scroll.contentView)
             for _ in 0..<10 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
             let targets = views(host).filter { !$0.registeredDraggedTypes.isEmpty }
+            XCTAssertLessThan(targets.count, 50, "Only the viewport and nearby rows should have native drop targets")
+            XCTAssertGreaterThan(targets.filter { !$0.visibleRect.isEmpty }.count, 5)
             let last = try XCTUnwrap(targets.last)
             XCTAssertTrue(last.visibleRect.height > 0, "The trailing native drop target remains reachable")
             scroll.contentView.scroll(to: .zero)

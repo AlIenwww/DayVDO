@@ -4,6 +4,16 @@
 
 ## English
 
+### v0.9.3 — Safer backups and faster project lists
+
+- When the main data file is missing or damaged, DayVDO opens the latest readable automatic backup in read-only mode. Choose **Restore Latest Backup** to resume editing. Backups from earlier versions are also supported.
+- New automatic backups live in `Backups/Automatic`. DayVDO keeps the latest five there and leaves files in the parent `Backups` folder untouched.
+- Large projects load their visible tasks first. Expanding, searching and scrolling a long project requires less work, and changing a task's status updates only the affected indexes.
+- Switching from a busy calendar week to All To-Dos releases the outgoing time blocks sooner. At startup, DayVDO prepares project task order when first needed and still opens with your saved plans in place.
+- Saving an unchanged project or tag now closes its editor. The Today list exposes the same tasks to VoiceOver that it shows onscreen, including when a section is collapsed. Settings also clarifies which deletions require confirmation.
+- Tutorial clips play on a continuous loop while their topic is open.
+- Fixed animation switches for completing to-dos, changing task status in Calendar, opening date details from **Show More**, and navigating or snapping the calendar.
+
 ### v0.9.2 — Tutorials and calendar fixes
 
 **Added**
@@ -284,6 +294,16 @@
 - Added locally stored to-dos with notes, due dates, priorities, and completion status.
 
 ## 简体中文
+
+### v0.9.3 — 备份恢复与大项目列表提速
+
+- 主数据文件丢失或损坏时，DayVDO 会以只读方式打开最近一份可用的自动备份。点击「恢复最近备份」即可继续编辑，也支持恢复旧版本的自动备份。
+- 新的自动备份存入 `Backups/Automatic`，保留最近五份。原 `Backups` 目录里的旧备份和手动存放的文件都会保留。
+- 大项目优先加载屏幕内的子任务，展开、搜索和滚动长列表时更流畅。切换单条待办的完成状态时，只更新受影响的索引。
+- 从时间块密集的日历周切到「总待办」时，更快释放离开页面的时间块。启动时按需准备项目内的任务顺序，第一屏仍直接显示已保存的安排。
+- 打开已有项目或标签，直接点「保存」即可关闭编辑窗口。「今日待办」中，VoiceOver 会跟随列表的筛选和展开状态。设置中也明确了删除确认适用的对象。
+- 打开教程后，当前专题的视频会自动循环播放，切换专题后从头播放新的视频。
+- 修复部分动画开关未生效的问题。切换待办状态、从“更多”打开日期详情、切换周视图和月视图滚动吸附时，都会遵循对应的动画设置。
 
 ### v0.9.2 — 新手教程与日历修复
 

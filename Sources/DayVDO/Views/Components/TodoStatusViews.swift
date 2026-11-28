@@ -12,12 +12,31 @@ extension TodoItem.Status {
 
 struct TodoStatusIcon: View {
     let status: TodoItem.Status
+    let animation: Animation?
 
     var body: some View {
-        Image(systemName: status.symbolName)
-            .foregroundStyle(status.color)
-            .contentTransition(.symbolEffect(.replace))
-            .accessibilityLabel(L10n.string(status.title))
+        StatusSymbol(status: status, animates: animation != nil)
+            .animation(animation, value: status)
+    }
+}
+
+private struct StatusSymbol: View {
+    let status: TodoItem.Status
+    let animates: Bool
+
+    var body: some View {
+        let image = Image(systemName: status.symbolName).foregroundStyle(status.color)
+        Group {
+            if animates {
+                image.contentTransition(.symbolEffect(.replace))
+            } else {
+                image.id(status)
+                    .contentTransition(.identity)
+                    .transition(.identity)
+                    .symbolEffectsRemoved()
+            }
+        }
+        .accessibilityLabel(L10n.string(status.title))
     }
 }
 
@@ -26,13 +45,16 @@ struct CalendarTaskStatusIcon: View {
     let animates: Bool
 
     var body: some View {
-        TodoStatusIcon(status: status)
-            .symbolEffect(.bounce, options: .speed(1.8), value: status)
-            .symbolEffectsRemoved(!animates)
+        if animates {
+            StatusSymbol(status: status, animates: true)
+                .symbolEffect(.bounce, options: .speed(1.8), value: status)
+        } else {
+            StatusSymbol(status: status, animates: false)
+        }
     }
 }
 
-struct CalendarTaskStatusTitle: View {
+struct TodoStatusTitle: View {
     let title: String
     let isCompleted: Bool
 

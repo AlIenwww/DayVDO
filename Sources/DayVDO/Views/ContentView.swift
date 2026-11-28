@@ -320,7 +320,7 @@ struct ContentView: View {
             }
             Button(L10n.string("取消"), role: .cancel) {}
         } message: {
-            Text(L10n.string("主数据文件已损坏。DayVDO 已保留原文件；取消后应用将保持只读。"))
+            Text(L10n.string("无法读取主数据文件。取消后应用将保持只读。"))
         }
         .allowAppTerminationDuringDialog()
         .alert(L10n.string("确认以空白数据继续？"), isPresented: $isConfirmingEmptyRecovery) {
@@ -329,7 +329,7 @@ struct ContentView: View {
             }
             Button(L10n.string("取消"), role: .cancel) {}
         } message: {
-            Text(L10n.string("现有损坏文件会被保留，但当前内容将替换为空白数据。"))
+            Text(L10n.string("将使用空白数据重新开始。如有损坏的主文件，它会被保留。"))
         }
         .allowAppTerminationDuringDialog()
     }

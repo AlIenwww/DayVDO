@@ -76,8 +76,13 @@ struct LocalDay: Hashable, Comparable, Sendable, Codable {
                 .init(codingPath: decoder.codingPath, debugDescription: "Invalid local day: \(value)")
             )
         }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        // These dates exist in every modern Gregorian month; dates near month
+        // boundaries and historical cutovers still use Foundation's validation.
+        if (1600...9999).contains(year), day <= 28 {
+            self.init(year: year, month: month, day: day)
+            return
+        }
+        let calendar = Self.arithmeticCalendar
         let date = calendar.date(
             from: DateComponents(year: year, month: month, day: day, hour: 12)
         )

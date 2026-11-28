@@ -49,7 +49,7 @@ python3 Scripts/build_app.py --configuration release --output-dir dist/local-rel
 
 ### 本地数据
 
-常规运行时，待办、项目、标签、安排及其设置保存在本机的 `~/Library/Application Support/DayVDO/todos.json`。同目录下的 `Backups/` 存放应用自动保留的历史快照。
+常规运行时，待办、项目、标签、安排及其设置保存在本机的 `~/Library/Application Support/DayVDO/todos.json`。最近 5 份自动快照保存在同目录的 `Backups/Automatic/` 中。升级前的备份仍可从 `Backups/` 恢复。
 
 </details>
 
@@ -99,6 +99,6 @@ Run `xcrun swift test` to run the test suite. Some tests may open native windows
 
 ### Local data
 
-A regular run stores to-dos, projects, tags, time blocks, and their settings on your Mac in `~/Library/Application Support/DayVDO/todos.json`. Automatic snapshots are saved in the adjacent `Backups/` folder.
+A regular run stores to-dos, projects, tags, time blocks, and their settings on your Mac in `~/Library/Application Support/DayVDO/todos.json`. The five most recent automatic snapshots are saved in `Backups/Automatic/`. Earlier versions’ snapshots can still be recovered from `Backups/`.
 
 </details>

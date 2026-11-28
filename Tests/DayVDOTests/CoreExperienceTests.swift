@@ -84,7 +84,7 @@ final class CoreExperienceTests: XCTestCase {
         }
 
         let backups = try FileManager.default.contentsOfDirectory(
-            at: location.directory.appendingPathComponent("Backups"),
+            at: location.directory.appendingPathComponent("Backups/Automatic"),
             includingPropertiesForKeys: nil
         )
         XCTAssertEqual(backups.count, 5)

@@ -143,7 +143,8 @@ struct ProjectEditorView: View {
 
     private func save() {
         if !hasDueDate { draft.dueDate = nil }
-        if onSave(draft) {
+        draft.title = draft.normalizedTitle
+        if onSave(draft) || (isEditing && store.canModify && store.project(withID: draft.id) == draft) {
             dismiss()
         }
     }

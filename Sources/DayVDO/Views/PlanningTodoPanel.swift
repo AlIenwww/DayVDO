@@ -183,84 +183,54 @@ struct PlanningTodoPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let day: LocalDay
     let today: LocalDay
+    let sections: [PlanningTodoSection]
+    @Binding var expandedSections: Set<PlanningTodoSectionKind>
     var edit: (TodoItem) -> Void
     @Namespace private var cardPositions
     var arrange: (TodoItem) -> Void = { _ in }
     @State private var selectedID: UUID?
-    @State private var expandedSections = Set(
-        PlanningTodoSectionKind.allCases.filter(\.isExpandedByDefault)
-    )
 
-    private var dayItems: [TodoItem] { store.planningItems(on: day, today: today) }
-    private var sections: [PlanningTodoSection] {
-        PlanningTodoPanelPolicy.sections(
-            items: dayItems,
-            schedules: store.schedules(on: day),
-            showCompleted: store.settings.showCompleted
-        )
+    // A task keeps its view identity when completing it moves it to another section.
+    private enum Entry: Identifiable {
+        case header(PlanningTodoSectionKind, Int)
+        case task(TodoItem)
+
+        var id: AnyHashable {
+            switch self {
+            case let .header(kind, _): AnyHashable(kind)
+            case let .task(item): AnyHashable(item.id)
+            }
+        }
+    }
+
+    private var entries: [Entry] {
+        sections.flatMap { section in
+            let header = Entry.header(section.kind, section.items.count)
+            guard expandedSections.contains(section.kind) else { return [header] }
+            return [header] + section.items.map(Entry.task)
+        }
     }
 
     var body: some View {
-        let sections = self.sections
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(sections) { section in
-                        Section {
-                            if expandedSections.contains(section.kind) {
-                                ForEach(section.items) { item in
-                                    PlanningTodoRow(
-                                        snapshot: item,
-                                        day: day,
-                                        isOverdue: TaskDateRangePolicy.isOverdue(item, on: day, today: today),
-                                        isSelected: selectedID == item.id,
-                                        select: { selectedID = item.id },
-                                        edit: edit, arrange: arrange
-                                    )
-                                    .matchedGeometryEffect(id: item.id, in: cardPositions)
-                                    .padding(.horizontal, 12).padding(.bottom, 10)
-                                    .transition(.opacity)
-                                }
-                            }
-                        } header: {
-                            Button {
-                                withAnimation(store.settings.animation(.snappy(duration: 0.18), for: .planningSections, reduceMotion: reduceMotion)) {
-                                    if expandedSections.contains(section.kind) {
-                                        expandedSections.remove(section.kind)
-                                    } else {
-                                        expandedSections.insert(section.kind)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: "chevron.down")
-                                        .font(.caption2.weight(.semibold))
-                                        .rotationEffect(
-                                            expandedSections.contains(section.kind)
-                                                ? .zero
-                                                : .degrees(-90)
-                                        )
-                                        .frame(width: 10)
-                                        .accessibilityHidden(true)
-                                    Text(L10n.string(section.kind.rawValue))
-                                    Spacer()
-                                    Text("\(section.items.count)")
-                                        .monospacedDigit()
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityValue(
-                                L10n.string(
-                                    expandedSections.contains(section.kind)
-                                        ? "已展开"
-                                        : "已收回"
-                                )
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case let .header(kind, count):
+                            sectionHeader(kind, count: count)
+                        case let .task(item):
+                            PlanningTodoRow(
+                                snapshot: item,
+                                day: day,
+                                isOverdue: TaskDateRangePolicy.isOverdue(item, on: day, today: today),
+                                isSelected: selectedID == item.id,
+                                select: { selectedID = item.id },
+                                edit: edit, arrange: arrange
                             )
+                            .matchedGeometryEffect(id: item.id, in: cardPositions)
+                            .padding(.horizontal, 12).padding(.bottom, 10)
+                            .transition(.opacity)
                         }
                     }
                     if sections.isEmpty {
@@ -277,9 +247,51 @@ struct PlanningTodoPanel: View {
         }
         .onChange(of: day) { _, _ in selectedID = nil }
     }
+
+    private func sectionHeader(_ kind: PlanningTodoSectionKind, count: Int) -> some View {
+        Button {
+            withAnimation(store.settings.animation(.snappy(duration: 0.18), for: .planningSections, reduceMotion: reduceMotion)) {
+                if expandedSections.contains(kind) {
+                    expandedSections.remove(kind)
+                } else {
+                    expandedSections.insert(kind)
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .rotationEffect(
+                        expandedSections.contains(kind)
+                            ? .zero
+                            : .degrees(-90)
+                    )
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+                Text(L10n.string(kind.rawValue))
+                Spacer()
+                Text("\(count)")
+                    .monospacedDigit()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(
+            L10n.string(
+                expandedSections.contains(kind)
+                    ? "已展开"
+                    : "已收回"
+            )
+        )
+    }
 }
 
 private struct PlanningTodoRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: TodoStore
     let snapshot: TodoItem
     let day: LocalDay
@@ -294,10 +306,8 @@ private struct PlanningTodoRow: View {
     @State private var confirmsDeletion = false
     @FocusState private var rowFocused: Bool
 
-    // Lazy sections can retain a row's input snapshot when it changes groups.
-    // Resolve its current model by stable identity for both content and actions.
     private var item: TodoItem {
-        store.items.first { $0.id == snapshot.id } ?? snapshot
+        store.item(withID: snapshot.id) ?? snapshot
     }
 
     private var sectionKind: PlanningTodoSectionKind {
@@ -307,9 +317,10 @@ private struct PlanningTodoRow: View {
     }
 
     var body: some View {
+        let statusAnimation = store.settings.completionAnimation(reduceMotion: reduceMotion)
         HStack(alignment: .top, spacing: 8) {
             Button { store.toggle(item) } label: {
-                TodoStatusIcon(status: item.status)
+                TodoStatusIcon(status: item.status, animation: statusAnimation)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L10n.string(item.isCompleted ? "标记为未完成" : "标记为已完成"))
@@ -318,11 +329,11 @@ private struct PlanningTodoRow: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title)
+                    TodoStatusTitle(title: item.title, isCompleted: item.isCompleted)
                         .font(.body.weight(.medium))
                         .lineLimit(2)
-                        .strikethrough(item.isCompleted)
                         .foregroundStyle(item.isCompleted ? .secondary : .primary)
+                        .animation(statusAnimation, value: item.status)
                         .layoutPriority(1)
                     if isOverdue {
                         OverdueBadge()

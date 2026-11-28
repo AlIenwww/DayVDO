@@ -75,6 +75,21 @@ final class StoreDerivedIndexTests: XCTestCase {
         XCTAssertTrue(store.items.allSatisfy { $0.projectID == nil })
     }
 
+    func testIncrementalStatusChangesMatchReloadWhenSortKeysTie() {
+        let project = TodoProject(title: "Project")
+        let timestamp = Date.now
+        let items = (0..<8).map { TodoItem(title: "Task \($0)", createdAt: timestamp, projectID: project.id) }
+        let store = TodoStore(practiceSnapshot: TodoSnapshot(items: items, projects: [project], tags: [], settings: AppSettings()))
+        for index in [5, 0, 3, 5, 3, 1, 0] {
+            XCTAssertTrue(store.toggle(items[index]))
+            let rebuilt = TodoStore(practiceSnapshot: TodoSnapshot(items: store.items, projects: [project], tags: [], settings: store.settings))
+            XCTAssertEqual(store.visibleItems, rebuilt.visibleItems)
+            XCTAssertEqual(store.items(in: project), rebuilt.items(in: project))
+            XCTAssertEqual(store.projectProgress(project).completed, rebuilt.projectProgress(project).completed)
+            XCTAssertEqual(store.item(withID: items[index].id), rebuilt.item(withID: items[index].id))
+        }
+    }
+
     func testPlanningPreservesDateVisibleFirstWhenSortFieldsTie() {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("Index-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: file) }

@@ -53,6 +53,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
         private var displayedFirstDay: LocalDay
         private var appliedFirstDay: LocalDay
         private var lastNavigationID: UUID?
+        private var pendingNavigation: LocalDay?
         private var visibleDay: LocalDay?
         private var environment = EnvironmentValues()
         private var layingOut = false
@@ -88,7 +89,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             self.parent = parent; self.environment = environment
             guard let view else { return }
             view.leadingInset = parent.leadingInset
-            view.scroll.animatesScroll = parent.animatesScroll
+            view.scroll.animatesScroll = parent.animatesScroll && !environment.accessibilityReduceMotion
             if contentChanged {
                 view.axis.rootView = AnyView(parent.axis.environment(\.self, environment))
             }
@@ -103,15 +104,16 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             if explicitNavigation || rangeChanged {
                 displayedFirstDay = target
                 view.scroll.resetGesture()
+                let nearby = abs((visibleDay ?? anchor).distance(to: target)) <= 14
                 if abs(anchor.distance(to: target)) > (radius - 4) * 7 { rebase(to: target) }
-                scroll(to: target)
+                pendingNavigation = explicitNavigation ? target : nil
+                scroll(to: target, animated: explicitNavigation && nearby)
             }
             resize()
             if contentChanged {
                 for (index, host) in hosts { host.view.rootView = page(index, activity: host.activity) }
                 hasRenderedContent = true
             }
-            if explicitNavigation { publish(target, settled: true) }
         }
         private var columnWidth: CGFloat { width / 7 }
         private func day(_ index: Int) -> LocalDay { anchor.adding(days: (index - radius) * 7) }
@@ -135,14 +137,23 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             scroll(to: displayedFirstDay)
             layingOut = false
             scrolled()
+            if let target = pendingNavigation {
+                pendingNavigation = nil
+                publish(target, settled: true)
+            }
         }
         private func frame(_ index: Int) -> CGRect { CGRect(x: CGFloat(index) * width, y: 0, width: width, height: height) }
-        private func scroll(to day: LocalDay) {
+        private func scroll(to day: LocalDay, animated: Bool = false) {
             guard let view, width > 0 else { return }
             let x = CGFloat(radius * 7 + anchor.distance(to: day)) * columnWidth - parent.leadingInset
-            view.scroll.contentView.scroll(to: CGPoint(x: x, y: 0))
-            view.scroll.reflectScrolledClipView(view.scroll.contentView)
-            scrolled()
+            view.scroll.scroll(to: CGPoint(x: x, y: 0), animated: animated) { [weak self] in
+                guard let self else { return }
+                self.scrolled()
+                if self.pendingNavigation == day, !self.layingOut {
+                    self.pendingNavigation = nil
+                    self.publish(day, settled: true)
+                }
+            }
         }
         private func scrolled() {
             guard let view, width > 0, !layingOut else { return }
@@ -193,6 +204,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
         }
         private func settled() {
             guard let day = visibleDay else { return }
+            pendingNavigation = nil
             displayedFirstDay = day
             parent.settledAtDay(day)
             if abs(anchor.distance(to: day)) >= (radius - 4) * 7 { rebase(to: day); scroll(to: day) }
@@ -206,6 +218,15 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             publication?.cancel(); view?.scroll.stop()
             view?.resized = nil; view?.scroll.scrolled = nil; view?.scroll.settled = nil
             view?.resolveDay = nil
+            // These hosting views have their own SwiftUI graphs. Empty them
+            // before detaching so a window/environment change cannot lay out
+            // an entire outgoing week of cards during sidebar navigation.
+            for host in hosts.values {
+                host.view.rootView = AnyView(EmptyView())
+                host.view.removeFromSuperview()
+            }
+            hosts.removeAll()
+            view?.axis.rootView = AnyView(EmptyView())
         }
     }
 }
@@ -423,20 +444,27 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
         let maximum = max(-leadingInset, (documentView?.bounds.width ?? 0) - bounds.width)
         let x = min(maximum, max(-leadingInset, CGFloat(target) * columnWidth - leadingInset))
         start = nil; release = nil; samples.removeAll()
-        let update: (NSPoint) -> Void = { [weak self] point in
+        scroll(to: CGPoint(x: x, y: 0), animated: true) { [weak self] in
             guard let self else { return }
-            self.contentView.scroll(to: point); self.reflectScrolledClipView(self.contentView)
+            self.motion = .settled
+            self.settled?()
         }
-        let complete: () -> Void = { [weak self] in
+    }
+
+    func scroll(to target: NSPoint, animated: Bool, completion: @escaping () -> Void) {
+        let apply: (NSPoint) -> Void = { [weak self] point in
             guard let self else { return }
-            self.motion = .settled; self.settled?()
+            self.contentView.scroll(to: point)
+            self.reflectScrolledClipView(self.contentView)
         }
-        if !animatesScroll || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            update(CGPoint(x: x, y: 0)); complete()
-        } else {
-            animator.start(from: contentView.bounds.origin, to: CGPoint(x: x, y: 0),
+        if animated && animatesScroll && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animator.start(from: contentView.bounds.origin, to: target,
                 framesPerSecond: window?.screen?.maximumFramesPerSecond ?? 60, curve: .easeInOut,
-                update: update, completion: complete)
+                update: apply, completion: completion)
+        } else {
+            animator.cancel()
+            apply(target)
+            completion()
         }
     }
     func resetGesture() {

@@ -30,8 +30,9 @@ struct TodoRow: View {
     let onEdit: () -> Void
 
     var body: some View {
-        let calendarAnimation = animatesCalendarStatus
-            ? store.settings.calendarTaskStatusAnimation(reduceMotion: reduceMotion) : nil
+        let statusAnimation = animatesCalendarStatus
+            ? store.settings.calendarTaskStatusAnimation(reduceMotion: reduceMotion)
+            : store.settings.completionAnimation(reduceMotion: reduceMotion)
         HStack(spacing: TopLevelTodoRowMetrics.columnSpacing) {
             if presentation == .topLevel {
                 Color.clear
@@ -43,20 +44,14 @@ struct TodoRow: View {
             }
 
             Button {
-                if animatesCalendarStatus {
-                    _ = store.toggle(item)
-                } else {
-                    withAnimation(store.settings.animation(.snappy(duration: 0.18), for: .completion, reduceMotion: reduceMotion)) {
-                        _ = store.toggle(item)
-                    }
-                }
+                _ = store.toggle(item)
             } label: {
                 Group {
                     if animatesCalendarStatus {
-                        CalendarTaskStatusIcon(status: item.status, animates: calendarAnimation != nil)
-                            .animation(calendarAnimation, value: item.status)
+                        CalendarTaskStatusIcon(status: item.status, animates: statusAnimation != nil)
+                            .animation(statusAnimation, value: item.status)
                     } else {
-                        TodoStatusIcon(status: item.status)
+                        TodoStatusIcon(status: item.status, animation: statusAnimation)
                     }
                 }
                     .font(.title3)
@@ -72,20 +67,13 @@ struct TodoRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Group {
-                        if animatesCalendarStatus {
-                            CalendarTaskStatusTitle(title: item.title, isCompleted: item.isCompleted)
-                                .foregroundStyle(item.isCompleted ? .secondary : .primary)
-                                .animation(calendarAnimation, value: item.status)
-                        } else {
-                            Text(item.title).strikethrough(item.isCompleted)
-                                .foregroundStyle(item.isCompleted ? .secondary : .primary)
-                        }
-                    }
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
+                    TodoStatusTitle(title: item.title, isCompleted: item.isCompleted)
+                        .foregroundStyle(item.isCompleted ? .secondary : .primary)
+                        .animation(statusAnimation, value: item.status)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
 
                     if isOverdue {
                         OverdueBadge()

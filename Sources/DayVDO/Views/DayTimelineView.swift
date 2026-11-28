@@ -159,6 +159,7 @@ struct DayTimelineView: View {
                     }
                     TimelineDrawing(version: TodayTimelineDrawingVersion(day: day,
                         schedules: displayed, revision: store.timelineContentRevision,
+                        animatesCompletion: !reduceMotion && store.settings.animates(.completion),
                         width: timelineWidth, hourHeight: hourHeight, selectedID: selectedID,
                         draftID: draftID, activeID: placementPriority,
                         currentMinute: day == LocalDay(now) ? currentMinute : nil,
@@ -522,7 +523,7 @@ struct DayTimelineView: View {
                     HStack(spacing: 4) {
                         if let todo, height >= 24 {
                             Button { store.toggle(todo) } label: {
-                                TodoStatusIcon(status: todo.status)
+                                TodoStatusIcon(status: todo.status, animation: store.settings.completionAnimation(reduceMotion: reduceMotion))
                             }.buttonStyle(.plain)
                                 .accessibilityLabel(L10n.string(complete ? "标记为未完成" : "标记为已完成"))
                                 .background {
@@ -538,6 +539,7 @@ struct DayTimelineView: View {
                         }
                         Text(SchedulePresentation.title(schedule, store: store))
                             .font(.caption.weight(.medium)).strikethrough(complete).lineLimit(1)
+                            .animation(store.settings.completionAnimation(reduceMotion: reduceMotion), value: complete)
                             .background {
                                 GeometryReader { geometry in
                                     Color.clear.preference(key: ScheduleTitleFrames.self,
@@ -1060,6 +1062,7 @@ private struct TodayTimelineDrawingVersion: Equatable, Sendable {
     var day: LocalDay
     var schedules: [DaySchedule]
     var revision: UInt64
+    var animatesCompletion: Bool
     var width: CGFloat
     var hourHeight: CGFloat
     var selectedID: UUID?

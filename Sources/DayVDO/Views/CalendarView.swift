@@ -17,6 +17,7 @@ struct CalendarView: View {
     let weekPosition: CalendarWeekViewportPosition
     @State private var navigationRequest: CalendarNavigationRequest?
     @State private var visibleWeekFirstDay: LocalDay?
+    @State private var requestedWeekFirstDay: LocalDay?
     @State private var isDatePickerPresented = false
     @State private var datePickerSelection = Date.now
     @Binding var isInspectorPresented: Bool
@@ -55,9 +56,10 @@ struct CalendarView: View {
                         let month = monthStart(for: day.adding(days: 3).date(timeZone: calendar.timeZone))
                         if !calendar.isDate(currentMonth, equalTo: month, toGranularity: .month) { currentMonth = month }
                     },
+                    rangeSettled: { requestedWeekFirstDay = nil },
                     createTodo: createTodo, changeTodo: changeTodo,
                     editTodo: { editingItem = $0 },
-                    showMore: { day in selectedDate = day.date(); isInspectorPresented = true }
+                    showMore: showDayDetails
                 )
             } else if CalendarNativeMonthExperiment.isEnabled {
                 GeometryReader { viewport in
@@ -71,7 +73,7 @@ struct CalendarView: View {
                         visibleMonthChanged: { currentMonth = $0 },
                         create: createTodo, change: changeTodo,
                         edit: { editingItem = $0 },
-                        showMore: { selectedDate = $0.date(); isInspectorPresented = true }
+                        showMore: showDayDetails
                     )
                     .id(CalendarViewportIdentity(firstWeekday: calendar.firstWeekday,
                         timeZoneIdentifier: calendar.timeZone.identifier))
@@ -98,7 +100,7 @@ struct CalendarView: View {
                             onVisibleMonthChange: { currentMonth = $0 },
                             createTodo: createTodo, changeTodo: changeTodo,
                             editTodo: { editingItem = $0 },
-                            showMore: { day in selectedDate = day.date(); isInspectorPresented = true }
+                            showMore: showDayDetails
                         )
                         .id(CalendarViewportIdentity(
                             firstWeekday: calendar.firstWeekday,
@@ -147,6 +149,7 @@ struct CalendarView: View {
         .allowAppTerminationDuringDialog()
         .dateChangeConfirmation($dateChange) { _ in }
         .onChange(of: displayMode) { _, _ in
+            requestedWeekFirstDay = nil
             visibleWeekFirstDay = nil
             currentMonth = monthStart(for: selectedDate)
             timelineSession.topWeek = nil
@@ -172,13 +175,7 @@ struct CalendarView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    let willPresentInspector = !isInspectorPresented
-                    withAnimation(inspectorAnimation) {
-                        isInspectorPresented = willPresentInspector
-                        if willPresentInspector {
-                            columnVisibility = .detailOnly
-                        }
-                    }
+                    setInspectorPresented(!isInspectorPresented)
                 } label: {
                     Image(systemName: "list.bullet.rectangle.portrait")
                 }
@@ -190,14 +187,23 @@ struct CalendarView: View {
         .navigationTitle(L10n.string("日历"))
         .onChange(of: columnVisibility) { _, newVisibility in
             guard newVisibility != .detailOnly, isInspectorPresented else { return }
-            withAnimation(inspectorAnimation) {
-                isInspectorPresented = false
-            }
+            setInspectorPresented(false)
         }
     }
 
-    private var inspectorAnimation: Animation? {
-        store.settings.animation(.snappy(duration: 0.28), for: .calendarInspector, reduceMotion: reduceMotion)
+    private func showDayDetails(_ day: LocalDay) {
+        selectedDate = day.date(timeZone: calendar.timeZone)
+        setInspectorPresented(true)
+    }
+
+    private func setInspectorPresented(_ presented: Bool) {
+        let animation = store.settings.animation(.snappy(duration: 0.28), for: .calendarInspector, reduceMotion: reduceMotion)
+        var transaction = Transaction(animation: animation)
+        transaction.disablesAnimations = animation == nil
+        withTransaction(transaction) {
+            isInspectorPresented = presented
+            if presented { columnVisibility = .detailOnly }
+        }
     }
 
     private var calendarToolbar: some View {
@@ -383,14 +389,19 @@ struct CalendarView: View {
         selection.selectedID = nil
         let destination = displayMode == CalendarDisplayMode.week.rawValue
             ? (calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? date) : date
+        if displayMode == CalendarDisplayMode.week.rawValue {
+            requestedWeekFirstDay = LocalDay(destination, timeZone: calendar.timeZone)
+        }
         navigationRequest = CalendarNavigationRequest(date: destination)
     }
 
     private func moveMonth(by value: Int) {
         if displayMode == CalendarDisplayMode.week.rawValue {
             let weekStart = calendar.dateInterval(of: .weekOfYear, for: selectedDate)?.start ?? selectedDate
-            let first = visibleWeekFirstDay ?? LocalDay(weekStart, timeZone: calendar.timeZone)
-            navigationRequest = CalendarNavigationRequest(date: first.adding(days: value * 7).date(timeZone: calendar.timeZone))
+            let first = requestedWeekFirstDay ?? visibleWeekFirstDay ?? LocalDay(weekStart, timeZone: calendar.timeZone)
+            let destination = first.adding(days: value * 7)
+            requestedWeekFirstDay = destination
+            navigationRequest = CalendarNavigationRequest(date: destination.date(timeZone: calendar.timeZone))
             selection.selectedID = nil
             return
         }
@@ -564,6 +575,7 @@ private struct CalendarTimeline: View {
                     timelineAnchorWeek: timelineAnchorWeek,
                     virtualWeekRange: Self.virtualWeekRange,
                     visibleWeekCount: Self.visibleWeekCount,
+                    animatesSnap: !reduceMotion && store.settings.animates(.calendarScroll),
                     tracker: gestureTracker
                 )
             )
@@ -639,6 +651,12 @@ private struct CalendarTimeline: View {
                     gestureTracker.cancelForProgrammaticScroll()
                 }
                 if newPhase == .idle {
+                    if let snapRow = gestureTracker.pendingSnapRow {
+                        var transaction = Transaction(animation: nil)
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { scroll(to: snapRow) }
+                        rowPosition = CGFloat(snapRow)
+                    }
                     gestureTracker.finish()
                     rebaseVirtualTimelineIfNeeded(at: rowPosition)
                 }
@@ -1002,14 +1020,16 @@ private final class CalendarGestureTracker {
 
     private var generation = 0
     private var consumedGeneration = -1
-    private var isTracking = false
+    private(set) var isTracking = false
     private var startTimestamp: TimeInterval = 0
     private var startRow: CGFloat = 0
     private var latestRow: CGFloat = 0
     private var samples: [Sample] = []
+    var pendingSnapRow: Int?
     private var releasedSystemVelocity: CGFloat?
 
     func begin(at rowPosition: CGFloat) {
+        pendingSnapRow = nil
         generation &+= 1
         isTracking = true
         startTimestamp = ProcessInfo.processInfo.systemUptime
@@ -1061,6 +1081,7 @@ private final class CalendarGestureTracker {
     }
 
     func cancelForProgrammaticScroll() {
+        pendingSnapRow = nil
         isTracking = false
         consumedGeneration = generation
         samples.removeAll(keepingCapacity: true)
@@ -1068,6 +1089,7 @@ private final class CalendarGestureTracker {
     }
 
     func finish() {
+        pendingSnapRow = nil
         isTracking = false
         samples.removeAll(keepingCapacity: true)
         releasedSystemVelocity = nil
@@ -1086,6 +1108,7 @@ private struct CalendarScrollTargetBehavior: ScrollTargetBehavior {
     let timelineAnchorWeek: Date
     let virtualWeekRange: ClosedRange<Int>
     let visibleWeekCount: Int
+    let animatesSnap: Bool
     let tracker: CalendarGestureTracker
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
@@ -1093,17 +1116,25 @@ private struct CalendarScrollTargetBehavior: ScrollTargetBehavior {
         guard rowHeight > 0, rowHeight.isFinite else { return }
 
         let proposedRow = CGFloat(virtualWeekRange.lowerBound) + target.rect.minY / rowHeight
-        let fallbackVelocity = context.velocity.dy / rowHeight
-        guard let snapshot = tracker.consumeSnapshot(
-            fallbackSystemVelocity: fallbackVelocity
-        ) else {
+        let snapshot = tracker.consumeSnapshot(fallbackSystemVelocity: context.velocity.dy / rowHeight)
+        let row = clampedTopRow(snapRow(for: proposedRow, snapshot: snapshot))
+        let isGesture = tracker.isTracking || context.velocity.dy != 0
+        if animatesSnap || !isGesture {
+            target.rect.origin.y = contentOffset(for: row) * rowHeight
+        } else if snapshot != nil || tracker.pendingSnapRow == nil {
+            // Let native momentum end at its natural position. Apply the same
+            // week/month target without an animated correction when scrolling ends.
+            tracker.pendingSnapRow = row
+        }
+    }
+
+    private func snapRow(for proposedRow: CGFloat, snapshot: CalendarGestureSnapshot?) -> Int {
+        guard let snapshot else {
             // Coarse mouse wheels don't always create a SwiftUI interaction phase.
-            let requestedRow = CalendarScrollPolicy.nearestWeekIndex(
+            return CalendarScrollPolicy.nearestWeekIndex(
                 for: proposedRow,
                 direction: nil
             )
-            target.rect.origin.y = contentOffset(for: clampedTopRow(requestedRow)) * rowHeight
-            return
         }
 
         let decision = CalendarScrollPolicy.destination(for: snapshot)
@@ -1117,15 +1148,13 @@ private struct CalendarScrollTargetBehavior: ScrollTargetBehavior {
             adjacentMonthIndex = nil
         }
         let monthCandidates = candidateMonthRows(near: proposedRow)
-        let requestedRow = CalendarScrollPolicy.targetIndex(
+        return CalendarScrollPolicy.targetIndex(
             for: decision,
             currentRow: snapshot.currentRow,
             proposedMomentumRow: proposedRow,
             adjacentMonthIndex: adjacentMonthIndex,
             monthCandidates: monthCandidates
         )
-
-        target.rect.origin.y = contentOffset(for: clampedTopRow(requestedRow)) * rowHeight
     }
 
     private func adjacentMonthRow(

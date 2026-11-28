@@ -13,6 +13,7 @@ struct TodayView: View {
     @State private var now = Date.now
     @State private var previousToday = LocalDay(.now)
     @State private var isPickingDate = false
+    @State private var expandedSections = Set(PlanningTodoSectionKind.allCases.filter(\.isExpandedByDefault))
     @State private var showsTodoPanel = false
     @State private var scheduleDraft: DaySchedule?
     @State private var schedulePopover: SchedulePopoverRequest?
@@ -33,6 +34,12 @@ struct TodayView: View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 720
             let panelWidth: CGFloat = narrow ? min(280, max(220, geometry.size.width * 0.55)) : 280
+            let today = isPractice ? selectedDay : LocalDay(now)
+            let panelVisible = !narrow || showsTodoPanel
+            let sections = panelVisible ? PlanningTodoPanelPolicy.sections(
+                items: store.planningItems(on: selectedDay, today: today),
+                schedules: store.schedules(on: selectedDay), showCompleted: store.settings.showCompleted
+            ) : []
             // Both columns belong to the same native scroll backdrop. The list
             // stays fixed in the viewport and keeps its own scroll position.
             DayTimelineView(
@@ -42,7 +49,10 @@ struct TodayView: View {
                 now: now,
                 reservedTrailingWidth: narrow ? 0 : panelWidth + 1,
                 obscuredWidth: narrow && showsTodoPanel ? panelWidth : 0,
-                trailingPanel: !narrow || showsTodoPanel ? todoPanel : nil,
+                trailingPanel: panelVisible ? PlanningTodoPanel(
+                    day: selectedDay, today: today, sections: sections, expandedSections: $expandedSections,
+                    edit: { editingItem = $0 }, arrange: { arranging = $0 }
+                ) : nil,
                 trailingPanelWidth: panelWidth,
                 creationDraft: $scheduleDraft,
                 presentation: $schedulePopover,
@@ -62,20 +72,29 @@ struct TodayView: View {
                     .allowsHitTesting(false)
             }
             .overlay(alignment: .trailing) {
-                if !narrow || showsTodoPanel {
+                if panelVisible {
                     // The visible panel lives beside NSScrollView.documentView. AppKit only
                     // enumerates its document for AX, so expose the panel's actions here.
                     Color.clear.frame(width: panelWidth)
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel(L10n.string("待办事项"))
                         .accessibilityChildren {
-                            ForEach(store.planningItems(on: selectedDay, today: isPractice ? selectedDay : LocalDay(now))) { task in
-                                Button(task.title) { editingItem = task }
-                                    .accessibilityValue(L10n.string(task.status.title))
-                                    .accessibilityAction(named: L10n.string("安排时间…")) { arranging = task }
-                                    .accessibilityAction(named: L10n.string(task.isCompleted ? "标记为未完成" : "标记为已完成")) {
-                                        store.toggle(task)
+                            ForEach(sections) { section in
+                                Button(L10n.string(section.kind.rawValue)) {
+                                    if expandedSections.contains(section.kind) { expandedSections.remove(section.kind) }
+                                    else { expandedSections.insert(section.kind) }
+                                }
+                                .accessibilityValue(L10n.string(expandedSections.contains(section.kind) ? "已展开" : "已收回"))
+                                if expandedSections.contains(section.kind) {
+                                    ForEach(section.items) { task in
+                                        Button(task.title) { editingItem = task }
+                                            .accessibilityValue(L10n.string(task.status.title))
+                                            .accessibilityAction(named: L10n.string("安排时间…")) { arranging = task }
+                                            .accessibilityAction(named: L10n.string(task.isCompleted ? "标记为未完成" : "标记为已完成")) {
+                                                store.toggle(task)
+                                            }
                                     }
+                                }
                             }
                         }.allowsHitTesting(false)
                 }
@@ -121,14 +140,6 @@ struct TodayView: View {
         .allowAppTerminationDuringDialog()
         .onReceive(AppClock.refreshes) { _ in refreshClock() }
         .onChange(of: isBusy) { _, busy in if !busy { refreshClock() } }
-    }
-
-    private var todoPanel: PlanningTodoPanel {
-        PlanningTodoPanel(
-            day: selectedDay,
-            today: isPractice ? selectedDay : LocalDay(now),
-            edit: { editingItem = $0 }, arrange: { arranging = $0 }
-        )
     }
 
     private func dateHeader(narrow: Bool) -> some View {

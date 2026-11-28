@@ -158,7 +158,7 @@ struct TaskTagEditorView: View {
     private func save() {
         draft.name = normalizedName
         draft.color = TagColor(color: selectedColor)
-        guard store.upsertTag(draft) else { return }
+        guard store.upsertTag(draft) || (isEditing && store.canModify && store.tag(withID: draft.id) == draft) else { return }
         onSave(draft)
         dismiss()
     }

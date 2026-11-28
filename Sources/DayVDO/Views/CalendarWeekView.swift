@@ -15,6 +15,7 @@ struct CalendarWeekView: View {
     var navigationID: UUID? = nil
     var navigationDate: Date? = nil
     var visibleRangeChanged: (LocalDay) -> Void = { _ in }
+    var rangeSettled: () -> Void = {}
     var createTodo: (LocalDay, LocalDay) -> Void
     var changeTodo: (TodoItem) -> Void
     var editTodo: (TodoItem) -> Void
@@ -74,6 +75,7 @@ struct CalendarWeekView: View {
                 scrollingDay = day
                 visibleRangeChanged(day)
             }, settledAtDay: { destination in
+                rangeSettled()
                 firstVisibleDay = destination
                 selection.selectedID = nil
             }) { pageWeek in
