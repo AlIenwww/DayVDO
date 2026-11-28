@@ -14,9 +14,9 @@ final class TimelineInitialPositionWindowTests: XCTestCase {
     func testEmptyTodayStartsAtCurrentTimeAndOtherDatesStartAtMidnight() async throws {
         try await check(schedules: [], expectedMinute: 17 * 60)
         try await check(schedules: [], now: day.adding(days: 1).date(), expectedMinute: 0)
-        // Near midnight, clamp the viewport while keeping the red line visible.
+        // Near midnight the scrollable area also fits the notice below the line.
         try await check(schedules: [], now: day.date().addingTimeInterval(11.75 * 3600),
-                        expectedMinute: (90 * 24 + 24 - 560) / 1.5)
+                        expectedMinute: 1425 + (12 + 72 - 560) / 1.5)
     }
 
     func testOvernightArrangementStillStartsAtMidnight() async throws {

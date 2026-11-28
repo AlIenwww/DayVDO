@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import SwiftUI
 import XCTest
 @testable import DayVDO
 
@@ -18,17 +19,21 @@ final class OnboardingTests: XCTestCase {
 
     func testEveryTutorialHasAPlayableBundledRecording() async throws {
         for course in GuideCourse.allCases {
-            let url = try XCTUnwrap(L10n.resources.url(forResource: "tutorial-\(course.rawValue)", withExtension: "mp4"))
-            let asset = AVURLAsset(url: url)
-            let playable = try await asset.load(.isPlayable)
-            let duration = try await asset.load(.duration)
-            XCTAssertTrue(playable)
-            XCTAssertGreaterThan(duration.seconds, 1)
+            for dark in [false, true] {
+                let url = try XCTUnwrap(course.recordingURL(dark: dark))
+                let suffix = dark ? "-dark" : ""
+                XCTAssertEqual(url.lastPathComponent, "tutorial-\(course.rawValue)\(suffix).mp4")
+                let asset = AVURLAsset(url: url)
+                let playable = try await asset.load(.isPlayable)
+                let duration = try await asset.load(.duration)
+                XCTAssertTrue(playable)
+                XCTAssertGreaterThan(duration.seconds, 1)
+            }
         }
     }
 
     func testTutorialRecordingLoopsAutomatically() async throws {
-        let url = try XCTUnwrap(L10n.resources.url(forResource: "tutorial-find", withExtension: "mp4"))
+        let url = try XCTUnwrap(GuideCourse.find.recordingURL(dark: true))
         let duration = try await AVURLAsset(url: url).load(.duration)
         let surface = TutorialVideoSurface()
         surface.play(url)
@@ -39,6 +44,30 @@ final class OnboardingTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertGreaterThanOrEqual(looper.loopCount, 2, looper.error?.localizedDescription ?? "")
+    }
+
+    func testOpenTutorialSwitchesRecordingWithAppearance() async throws {
+        let guide = OnboardingSession(formal: store())
+        func video(in view: NSView) -> TutorialVideoSurface? {
+            if let surface = view as? TutorialVideoSurface { return surface }
+            return view.subviews.lazy.compactMap { video(in: $0) }.first
+        }
+        let host = NSHostingView(rootView: TutorialSheet(guide: guide, openPractice: { _ in }))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 720, height: 440),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+
+        for (name, dark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true), (.aqua, false)] {
+            window.appearance = NSAppearance(named: name)
+            for _ in 0..<5 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            let item = try XCTUnwrap(video(in: host)?.looper?.loopingPlayerItems.first)
+            XCTAssertEqual((item.asset as? AVURLAsset)?.url, GuideCourse.tour.recordingURL(dark: dark))
+        }
     }
 
     func testFreshInstallationCanSkipAndDoesNotShowAgain() {

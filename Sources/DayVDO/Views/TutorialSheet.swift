@@ -33,7 +33,6 @@ struct TutorialSheet: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 TutorialRecording(course: course)
-                    .id(course)
             }
             .padding(16)
         } actions: {
@@ -56,14 +55,16 @@ struct TutorialSheet: View {
 }
 
 private struct TutorialRecording: View {
+    @Environment(\.colorScheme) private var colorScheme
     // The bundled recordings capture a 1080 × 720 DayVDO window.
     private static let recordingAspectRatio: CGFloat = 3.0 / 2.0
     let course: GuideCourse
 
     var body: some View {
         Group {
-            if let url = L10n.resources.url(forResource: "tutorial-\(course.rawValue)", withExtension: "mp4") {
+            if let url = course.recordingURL(dark: colorScheme == .dark) {
                 TutorialPlayerView(url: url)
+                    .id(url)
                     .aspectRatio(Self.recordingAspectRatio, contentMode: .fit)
                     .accessibilityHidden(true)
             } else {
@@ -83,11 +84,22 @@ private struct TutorialPlayerView: NSViewRepresentable {
         return view
     }
 
-    // TutorialSheet keys the recording by course, so a new clip gets a new surface.
+    // The recording URL identifies the clip and its appearance.
     func updateNSView(_ view: TutorialVideoSurface, context: Context) {}
 
     static func dismantleNSView(_ view: TutorialVideoSurface, coordinator: ()) {
         view.stop()
+    }
+}
+
+extension GuideCourse {
+    @MainActor
+    func recordingURL(dark: Bool) -> URL? {
+        let baseName = "tutorial-\(rawValue)"
+        if dark, let url = L10n.resources.url(forResource: baseName + "-dark", withExtension: "mp4") {
+            return url
+        }
+        return L10n.resources.url(forResource: baseName, withExtension: "mp4")
     }
 }
 

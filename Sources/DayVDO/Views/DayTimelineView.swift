@@ -135,11 +135,17 @@ struct DayTimelineView: View {
             let layout = layoutCache.value(day: day, schedules: displayed, prioritizing: placementPriority)
             let schedulesByID = layout.schedulesByID
             let placements = layout.placements
+            let lineY = day == LocalDay(now) ? CGFloat(currentMinute) * pixelsPerMinute : nil
+            let timelineHeight = hourHeight * 24
+            let emptyStateHeight: CGFloat = 72
+            let timelinePadding: CGFloat = 12
+            // Near midnight, keep the empty state within the scrollable content.
+            let extraBottomPadding = displayed.isEmpty
+                ? max(0, (lineY ?? 0) + emptyStateHeight - timelineHeight - timelinePadding) : 0
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
                     grid(width: timelineWidth)
-                    if day == LocalDay(now) {
-                        let lineY = CGFloat(currentMinute) * pixelsPerMinute
+                    if let lineY {
                         Rectangle()
                             .fill(.red)
                             .frame(width: max(1, timelineWidth - gutter), height: 1)
@@ -153,8 +159,9 @@ struct DayTimelineView: View {
                         }
                         .font(.callout)
                         .foregroundStyle(.tertiary)
-                        .frame(width: max(1, timelineWidth - gutter), height: min(180, viewportHeight))
-                        .offset(x: gutter)
+                        .frame(width: max(1, timelineWidth - gutter),
+                               height: lineY == nil ? min(180, viewportHeight) : emptyStateHeight)
+                        .offset(x: gutter, y: lineY ?? 0)
                         .allowsHitTesting(false)
                     }
                     TimelineDrawing(version: TodayTimelineDrawingVersion(day: day,
@@ -177,8 +184,7 @@ struct DayTimelineView: View {
                     TimelineTimeLabels(hourHeight: hourHeight,
                                        currentMinute: day == LocalDay(now) ? currentMinute : nil)
                         .frame(width: gutter - 8, height: hourHeight * 24)
-                    if day == LocalDay(now) {
-                        let lineY = CGFloat(currentMinute) * pixelsPerMinute
+                    if let lineY {
                         Circle()
                             .fill(.red)
                             .frame(width: 6, height: 6)
@@ -191,9 +197,9 @@ struct DayTimelineView: View {
                             .frame(width: trailingPanelWidth, height: 1)
                     }
                 }
-                .frame(width: timelineWidth, height: hourHeight * 24, alignment: .topLeading)
+                .frame(width: timelineWidth, height: timelineHeight, alignment: .topLeading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 12)
+                .padding(.vertical, timelinePadding)
                 .background(alignment: .topLeading) {
                     Color.clear
                         .frame(width: max(1, timelineWidth - gutter))
@@ -201,6 +207,7 @@ struct DayTimelineView: View {
                         .offset(x: gutter)
                         .gesture(creationGesture)
                 }
+                .padding(.bottom, extraBottomPadding)
 
             }
             .contentMargins(.trailing, reservedTrailingWidth, for: .scrollIndicators)
