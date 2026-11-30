@@ -201,6 +201,116 @@ final class TimelineInteractionWindowTests: XCTestCase {
         }
     }
 
+    func testWeekPracticeAdvancesOnlyWhenTheArrangementEditorOpens() throws {
+        let fixture = makeWindow()
+        defer { close(fixture) }
+        let guide = OnboardingSession(formal: fixture.store)
+        guide.open()
+        guide.startTour()
+        let practice = try XCTUnwrap(guide.practice)
+        let day = guide.progress.day
+        let item = TodoItem(title: "Practice task", dueDate: day.date())
+        guide.bindDraft(item.id)
+        XCTAssertTrue(practice.upsert(item))
+        guide.acknowledgeTimeline()
+        let schedule = DaySchedule(startDay: day, startMinute: 540, durationMinutes: 60, content: .todo(item.id))
+        XCTAssertTrue(practice.upsertSchedule(schedule))
+        guide.displayed(.calendar, week: false)
+        guide.displayed(.calendar, week: true)
+        fixture.window.contentView = NSHostingView(rootView: CalendarWeekTimeline(week: day,
+            visibility: .init(showCompleted: true), hourHeight: .constant(90),
+            scrollMinute: .constant(480), presentationCache: CalendarWeekPresentationCache(),
+            editTodo: { _ in }).environmentObject(practice).environment(\.lessonSession, guide))
+        settle()
+        let block = screenPoint(x: 128, yFromTop: 145, in: fixture.window)
+        let title = screenPoint(x: 95, yFromTop: 113, in: fixture.window)
+        let originalWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+        click(block, in: fixture.window)
+        settle()
+        XCTAssertEqual(Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)).subtracting(originalWindows), [])
+        XCTAssertEqual(guide.progress.step, .locate)
+
+        doubleClick(title, in: fixture.window)
+        settle()
+        let taskEditor = try XCTUnwrap(editorWindow(fixture))
+        XCTAssertEqual(guide.progress.step, .locate)
+        escape(in: taskEditor)
+        settle()
+
+        doubleClick(block, in: fixture.window)
+        settle()
+        XCTAssertNotNil(editorWindow(fixture))
+        XCTAssertEqual(guide.progress.step, .complete)
+        XCTAssertEqual(practice.schedule(withID: schedule.id), schedule)
+    }
+
+    func testBothTimelinesAnchorTheSameArrangementEditorToTheDoubleClick() throws {
+        let fixture = makeWindow()
+        defer { close(fixture) }
+        var todayFrames: [CGRect] = []
+        var todayTaskFrame: CGRect?
+        for week in [false, true] {
+            if week {
+                fixture.window.contentView = NSHostingView(rootView: CalendarWeekTimeline(week: day,
+                    visibility: .init(showCompleted: true), hourHeight: .constant(90),
+                    scrollMinute: .constant(480), presentationCache: CalendarWeekPresentationCache(),
+                    editTodo: { _ in }).environmentObject(fixture.store))
+                settle()
+            }
+            // Both clicks are inside the same 09:00 block in a viewport scrolled to 08:00.
+            var frames: [CGRect] = []
+            for (x, y): (CGFloat, CGFloat) in [(80, 141), (128, 166)] {
+                let point = screenPoint(x: x, yFromTop: y, in: fixture.window)
+                doubleClick(point, in: fixture.window)
+                settle()
+                let popover = try XCTUnwrap(editorWindow(fixture), "Missing editor for week=\(week), x=\(x), y=\(y)")
+                frames.append(popover.frame)
+                escape(in: popover)
+                settle()
+            }
+            XCTAssertEqual(frames[1].minX - frames[0].minX, 48, accuracy: 2)
+            XCTAssertEqual(frames[1].minY - frames[0].minY, -25, accuracy: 2)
+            var firstTaskFrame: CGRect?
+            for x: CGFloat in [95, 114] {
+                doubleClick(screenPoint(x: x, yFromTop: 113, in: fixture.window), in: fixture.window)
+                settle()
+                let taskWindow = try XCTUnwrap(editorWindow(fixture))
+                let titleField = try XCTUnwrap(fields(in: try XCTUnwrap(taskWindow.contentView))
+                    .first { $0.stringValue == fixture.item.title })
+                XCTAssertNil(fixture.window.attachedSheet)
+                if let firstTaskFrame {
+                    XCTAssertEqual(taskWindow.frame.minX - firstTaskFrame.minX, 19, accuracy: 2)
+                } else {
+                    firstTaskFrame = taskWindow.frame
+                    if let todayTaskFrame { XCTAssertEqual(taskWindow.frame, todayTaskFrame) }
+                    else { todayTaskFrame = taskWindow.frame }
+                }
+                if week && x == 114 {
+                    edit(titleField, text: "Updated from calendar", in: taskWindow)
+                    let submit = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: taskWindow.windowNumber, context: nil, characters: "\r",
+                        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                    dispatch(submit)
+                    settle()
+                    XCTAssertEqual(fixture.store.item(withID: fixture.item.id)?.title, "Updated from calendar")
+                } else {
+                    escape(in: taskWindow)
+                    settle()
+                }
+            }
+            if week {
+                for (actual, expected) in zip(frames, todayFrames) {
+                    XCTAssertEqual(actual.minX, expected.minX, accuracy: 2)
+                    XCTAssertEqual(actual.minY, expected.minY, accuracy: 2)
+                    XCTAssertEqual(actual.size, expected.size)
+                }
+            } else {
+                todayFrames = frames
+            }
+        }
+    }
+
     private func pressDelete(in window: NSWindow) {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -246,14 +356,14 @@ final class TimelineInteractionWindowTests: XCTestCase {
         XCTAssertNil(fixture.probe.editingItem)
         doubleClick(title, in: fixture.window)
         settle()
-        XCTAssertEqual(fixture.probe.editedIDs, [fixture.item.id])
-        XCTAssertNil(fixture.probe.presentation)
-        XCTAssertNotNil(fixture.probe.editingItem)
-        dismissSheet(fixture)
+        XCTAssertEqual(fixture.probe.presentation?.mode, .todoEditor)
+        XCTAssertNil(fixture.probe.editingItem)
+        escape(in: try XCTUnwrap(editorWindow(fixture)))
+        settle()
         doubleClick(background, in: fixture.window)
         settle()
         XCTAssertEqual(fixture.probe.presentation?.mode, .editor)
-        XCTAssertEqual(fixture.probe.editedIDs, [fixture.item.id])
+        XCTAssertTrue(fixture.probe.editedIDs.isEmpty)
         escape(in: try XCTUnwrap(editorWindow(fixture)))
         settle()
         XCTAssertNil(fixture.probe.presentation)
@@ -391,11 +501,6 @@ final class TimelineInteractionWindowTests: XCTestCase {
         fixture.probe.editingItem = nil
         settle()
         fixture.window.close()
-    }
-
-    private func dismissSheet(_ fixture: Fixture) {
-        fixture.probe.editingItem = nil
-        settle()
     }
 
     private func editorWindow(_ fixture: Fixture) -> NSWindow? {

@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class TimelinePopoverPresentationTests: XCTestCase {
-    func testIndependentDetailsAndEditorPopoversPresentFromARealWindow() {
+    func testIndependentEditorPopoverPresentsFromARealWindow() {
         let day = LocalDay(year: 2026, month: 9, day: 4)
         let store = TodoStore(fileURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("DayVDO-PopoverWindowTest-\(UUID()).json"))
@@ -40,11 +40,6 @@ final class TimelinePopoverPresentationTests: XCTestCase {
         }
 
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        NotificationCenter.default.post(name: commandName, object: SchedulePopoverRequest.details(block.id))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertTrue(hasVisiblePopover(in: window, app: app, excluding: existingWindows))
-        XCTAssertTrue(editableTextFields(in: popoverWindows(in: window, app: app, excluding: existingWindows)).isEmpty)
-
         NotificationCenter.default.post(name: commandName, object: SchedulePopoverRequest.editor(block.id))
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertTrue(hasVisiblePopover(in: window, app: app, excluding: existingWindows))

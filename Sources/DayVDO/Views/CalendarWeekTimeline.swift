@@ -35,6 +35,8 @@ struct CalendarWeekTimeline: View {
     @State private var draft: DaySchedule?
     @State private var presentation: SchedulePopoverRequest?
     @Environment(\.lessonSession) private var guide
+    @State private var clickRegions: [WeekClickRegion: CGRect] = [:]
+    @Namespace private var timeGrid
     @State private var selectedID: UUID?
     @State private var creationAnchor = CGPoint.zero
     @State private var zoomAnchor: TimelineZoomAnchor?
@@ -79,6 +81,8 @@ struct CalendarWeekTimeline: View {
                 }
                     .equatable()
                     .frame(height: hourHeight * 24 + 24)
+                    .coordinateSpace(name: timeGrid)
+                    .onPreferenceChange(WeekClickFrames.self) { clickRegions = $0 }
             }
             .scrollPosition($position)
             .popover(item: $draft,
@@ -137,9 +141,7 @@ struct CalendarWeekTimeline: View {
             .background(ScheduleClickMonitor(acceptsClick: { point in
                 isActive && column(at: point) != nil
             }) { location, count in
-                guard count == 1, selectedID != nil, draft == nil, presentation == nil, !suppressed,
-                      let column = column(at: location), dragSource(at: location, column: column).0 == nil else { return }
-                selectedID = nil
+                handleClick(at: location, count: count)
             })
             .background(TimelineControlScrollMonitor { delta, precise in
                 beginZoom()
@@ -163,12 +165,14 @@ struct CalendarWeekTimeline: View {
             }
         }
         .coordinateSpace(name: "weekTimeViewport")
-        .popover(item: $presentation) { request in
+        .popover(item: $presentation, attachmentAnchor: presentationAnchor,
+                 arrowEdge: presentation?.clickLocation == nil ? nil : .trailing) { request in
             if let schedule = store.schedule(withID: request.scheduleID) {
-                SchedulePopoverView(schedule: schedule, startsEditing: request.mode == .editor,
-                    showsCalendarStatus: true,
+                SchedulePopoverView(schedule: schedule, mode: request.mode,
                     editTodo: { item in presentation = nil; DispatchQueue.main.async { editTodo(item) } },
                     close: { presentation = nil })
+                    .onAppear { if request.mode == .editor { guide?.inspected(schedule.id) } }
+                    .id(request.id)
             }
         }
         .alert(L10n.string("已达到预计时长"), isPresented: Binding(
@@ -198,7 +202,9 @@ struct CalendarWeekTimeline: View {
                 NotificationCenter.default.post(name: .scheduleEditorSubmit, object: id)
             }
         }
-        .onChange(of: week) { _, _ in clearDrag(); suppressed = false; presentation = nil; draft = nil; pendingSchedule = nil }
+        .onChange(of: week) { _, _ in
+            clearDrag(); suppressed = false; presentation = nil; draft = nil; pendingSchedule = nil
+        }
         .onChange(of: visibility) { _, _ in
             if NSEvent.pressedMouseButtons & 1 != 0 { cancel() }
             else { clearDrag(); suppressed = false }
@@ -348,6 +354,7 @@ struct CalendarWeekTimeline: View {
     private func block(_ schedule: DaySchedule, placement: DayPlanningPolicy.Placement, day: LocalDay,
                        statusAnimation: Animation?) -> some View {
         let todo = store.item(withID: schedule.todoID)
+        let fragment = CalendarWeekScheduleFragment(id: schedule.id, dayOffset: schedule.startDay.distance(to: day))
         let color: Color = todo?.isCompleted == true ? .secondary : todo.map { store.tag(withID: $0.tagID)?.color.color ?? .accentColor } ?? .secondary
         let height = CGFloat(placement.interval.count) * ppm
         let components = Calendar.current.dateComponents([.hour, .minute], from: now)
@@ -368,6 +375,7 @@ struct CalendarWeekTimeline: View {
                                 CalendarTaskStatusIcon(status: todo.status, animates: statusAnimation != nil)
                             }
                                 .buttonStyle(.plain)
+                                .background { clickFrame(.status(fragment)) }
                                 .accessibilityLabel(L10n.string(todo.isCompleted ? "标记为未完成" : "标记为已完成"))
                         }
                         if schedule.startDay != day || schedule.endMinute > 1440 {
@@ -375,6 +383,7 @@ struct CalendarWeekTimeline: View {
                         }
                         TodoStatusTitle(title: SchedulePresentation.title(schedule, store: store),
                             isCompleted: todo?.isCompleted == true).font(.caption.weight(.medium)).lineLimit(1)
+                            .background { clickFrame(.title(fragment)) }
                     }
                     if height >= 40 { Text(SchedulePresentation.time(schedule)).font(.caption2).lineLimit(1) }
                     if height >= 57 && (schedule.startDay != day || schedule.endMinute > 1440) {
@@ -390,20 +399,17 @@ struct CalendarWeekTimeline: View {
         .focusEffectDisabled()
         .onKeyPress(.return) {
             guard guide != nil else { return .ignored }
-            openDetails(schedule)
+            editSchedule(schedule)
             return .handled
         }
-        .accessibilityAction(named: L10n.string("查看详情")) { openDetails(schedule) }
-        .onTapGesture(count: 2) { guide?.inspected(schedule.id); selectedID = schedule.id; presentation = .editor(schedule.id) }
-        .onTapGesture {
-            openDetails(schedule)
-        }
+        .accessibilityAction(named: L10n.string("编辑安排")) { editSchedule(schedule) }
+        .accessibilityAction { editSchedule(schedule) }
         .overlay(alignment: .top) { if schedule.startDay == day { handle(mode: .start, height: height) } }
         .overlay(alignment: .bottom) {
             if schedule.endMinute - schedule.startDay.distance(to: day) * 1440 <= 1440 { handle(mode: .end, height: height) }
         }
         .contextMenu {
-            Button(L10n.string("编辑安排")) { presentation = .editor(schedule.id) }
+            Button(L10n.string("编辑安排")) { editSchedule(schedule) }
             if let todo { TodoStatusMenuItems(item: todo) }
             Button(L10n.string("移除安排"), role: .destructive) { store.deleteSchedule(schedule.id) }
         }
@@ -415,10 +421,37 @@ struct CalendarWeekTimeline: View {
             .accessibilityLabel(L10n.string(mode == .start ? "调整开始时间" : "调整结束时间"))
     }
 
-    private func openDetails(_ schedule: DaySchedule) {
+    private func editSchedule(_ schedule: DaySchedule) {
         selectedID = schedule.id
-        presentation = schedule.todoID == nil ? nil : .details(schedule.id)
-        guide?.inspected(schedule.id)
+        presentation = .editor(schedule.id)
+    }
+
+    private func clickFrame(_ region: WeekClickRegion) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(key: WeekClickFrames.self, value: [region: geometry.frame(in: .named(timeGrid))])
+        }
+    }
+
+    private func handleClick(at location: CGPoint, count: Int) {
+        guard !suppressed, draft == nil, let column = column(at: location) else { return }
+        guard let schedule = dragSource(at: location, column: column).0 else {
+            if count == 1 { selectedID = nil }
+            return
+        }
+        let day = week.adding(days: column)
+        let fragment = CalendarWeekScheduleFragment(id: schedule.id, dayOffset: schedule.startDay.distance(to: day))
+        let gridPoint = CGPoint(x: location.x, y: location.y + offset)
+        guard clickRegions[.status(fragment)]?.contains(gridPoint) != true else { return }
+        selectedID = schedule.id
+        if count == 2 {
+            presentation = .doubleClick(schedule, onTitle: clickRegions[.title(fragment)]?.contains(gridPoint) == true,
+                                        at: location)
+        }
+    }
+
+    private var presentationAnchor: PopoverAttachmentAnchor {
+        guard let location = presentation?.clickLocation else { return .rect(.bounds) }
+        return .point(TimelinePopoverAnchor.point(at: location, in: size))
     }
 
     private func resizeHandleHeight(for height: CGFloat) -> CGFloat { min(6, height / 3) }
@@ -639,6 +672,18 @@ private struct CalendarWeekTimelineRenderVersion: Equatable, Sendable {
 private struct CalendarWeekScheduleFragment: Hashable {
     var id: UUID
     var dayOffset: Int
+}
+
+private enum WeekClickRegion: Hashable {
+    case title(CalendarWeekScheduleFragment)
+    case status(CalendarWeekScheduleFragment)
+}
+
+private struct WeekClickFrames: PreferenceKey {
+    static let defaultValue: [WeekClickRegion: CGRect] = [:]
+    static func reduce(value: inout [WeekClickRegion: CGRect], nextValue: () -> [WeekClickRegion: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
 }
 
 /// Scrolling changes the clip origin, not the grid or its arrangement cards.

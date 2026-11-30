@@ -361,7 +361,7 @@
 "用项目和标签整理事情" = "Classer avec les projets et les étiquettes";
 "找回一项待办" = "Retrouver une tâche";
 "点＋，记下一件今天想做的事。" = "Cliquez sur + et saisissez une chose à faire aujourd’hui.";
-"在日历的周视图中，点开刚才安排的时间块。" = "Dans la vue Semaine du calendrier, ouvrez le créneau que vous venez de créer.";
+"在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。" = "Dans la vue Semaine du calendrier, double-cliquez sur un espace vide à l’intérieur du créneau que vous venez de créer pour le modifier.";
 "在总待办找到这件事，点它左边的圆圈。" = "Dans Toutes les tâches, cliquez sur le cercle à côté de cette tâche.";
 "练习完成" = "Exercice terminé";
 "编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。" = "Modifiez la tâche. Choisissez deux dates différentes et une durée estimée de 30 minutes.";
@@ -404,9 +404,9 @@
 "买水果" = "Acheter des fruits";
 
 "这项待办已经完成。点圆圈恢复，再点一次完成。" = "Cette tâche est terminée. Cliquez sur le cercle pour la rouvrir, puis à nouveau pour la terminer.";
-"上方是待办日期，下方是留出的时间。点开刚才的时间块。" = "Les dates sont en haut et les créneaux en bas. Ouvrez le créneau que vous avez créé.";
+"上方是待办日期，下方是时间线。双击刚才时间块内的空白处，打开“编辑安排”。" = "Les dates des tâches sont en haut et le planning en bas. Double-cliquez sur un espace vide à l’intérieur de votre créneau pour le modifier.";
 "DayVDO 新手引导" = "Premiers pas avec DayVDO";
-"欢迎使用DayVDO，本教程大约2-3分钟，帮你熟悉基础功能。" = "Bienvenue dans DayVDO. Ce tutoriel de deux à trois minutes vous présente les fonctions de base.";
+"创建、安排并完成一项待办，约需 2–3 分钟。" = "En 2 à 3 minutes, créez une tâche, planifiez-la et marquez-la comme terminée.";
 "右边是要做的事，左边按小时排列的是今天的时间线。把事情放到几点，就为它留出那段时间。" = "Vos tâches sont à droite. Les heures à gauche forment la chronologie d’aujourd’hui. Placez une tâche à une heure pour lui réserver un créneau.";
 "按住右侧刚建的待办，拖到左侧想开始的时间后松开。也可以右键点待办，选择「安排时间…」。" = "Glissez la nouvelle tâche de droite vers l’heure de début à gauche, puis relâchez. Vous pouvez aussi faire un clic droit et choisir « Planifier… ».";
 "月视图可以一眼看到哪些天有待办。点击工具栏中的「周」，查看一周里每天的具体时间安排。" = "La vue Mois indique les jours qui ont des tâches. Cliquez sur « Semaine » dans la barre d’outils pour voir les créneaux de chaque jour.";

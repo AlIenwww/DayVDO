@@ -199,14 +199,24 @@ struct SettingsView: View {
 }
 
 struct AppearancePreferencesView: View {
+    @EnvironmentObject private var store: TodoStore
+
     var body: some View {
+        let menuWidth = LocalizedControlSizing.popUpWidth(
+            for: AppLanguage.allCases.map(\.title) + AppearanceMode.allCases.map(\.title)
+        )
         LabeledContent {
-            LanguagePicker().labelsHidden()
+            FixedWidthPopUp(label: L10n.string("语言"), selection: $store.settings.language,
+                            options: AppLanguage.allCases, title: { $0.title })
+                .frame(width: menuWidth, height: 26)
         } label: {
             Label(L10n.string("语言"), systemImage: "globe")
         }
+        Divider()
         LabeledContent {
-            AppearanceModePicker().labelsHidden()
+            FixedWidthPopUp(label: L10n.string("外观"), selection: $store.settings.appearance,
+                            options: AppearanceMode.allCases, title: { $0.title })
+                .frame(width: menuWidth, height: 26)
         } label: {
             Label(L10n.string("外观"), systemImage: "circle.lefthalf.filled")
         }

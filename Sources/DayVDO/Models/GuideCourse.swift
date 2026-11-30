@@ -38,7 +38,7 @@ enum GuideStep: String, Codable, CaseIterable {
         case .timelineIntro: "右边是要做的事，左边按小时排列的是今天的时间线。把事情放到几点，就为它留出那段时间。"
         case .schedule: "按住右侧刚建的待办，拖到左侧想开始的时间后松开。也可以右键点待办，选择「安排时间…」。"
         case .calendarIntro: "月视图可以一眼看到哪些天有待办。点击工具栏中的「周」，查看一周里每天的具体时间安排。"
-        case .locate: "在日历的周视图中，点开刚才安排的时间块。"
+        case .locate: "在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。"
         case .complete: "在总待办找到这件事，点它左边的圆圈。"
         case .done: "练习完成"
         case .dateRange: "编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。"

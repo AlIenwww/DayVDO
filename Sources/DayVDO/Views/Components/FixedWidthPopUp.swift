@@ -5,8 +5,8 @@ struct FixedWidthPopUp<Option: Hashable>: NSViewRepresentable {
     @Binding var selection: Option
     let options: [Option]
     let title: (Option) -> String
-    let symbolName: (Option) -> String?
-    let iconColor: (Option) -> NSColor?
+    var symbolName: (Option) -> String? = { _ in nil }
+    var iconColor: (Option) -> NSColor? = { _ in nil }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -29,6 +29,7 @@ struct FixedWidthPopUp<Option: Hashable>: NSViewRepresentable {
 
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.parent = self
+        button.isEnabled = context.environment.isEnabled
         button.setAccessibilityLabel(label)
         let appearance = button.effectiveAppearance.name
         let entries = options.map { MenuEntry(title: title($0), symbol: symbolName($0), color: iconColor($0)) }

@@ -443,7 +443,7 @@
 "用项目和标签整理事情" = "Organize with projects and tags";
 "找回一项待办" = "Find a to-do";
 "点＋，记下一件今天想做的事。" = "Click + and enter something you want to do today.";
-"在日历的周视图中，点开刚才安排的时间块。" = "In Calendar’s week view, open the time block you just scheduled.";
+"在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。" = "In Calendar’s week view, double-click an empty spot inside the block you just scheduled to edit it.";
 "在总待办找到这件事，点它左边的圆圈。" = "Find it in All To-Dos and click the circle beside it.";
 "练习完成" = "Practice complete";
 "编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。" = "Edit the sample to-do. Set different start and due dates and estimate 30 minutes.";
@@ -486,9 +486,9 @@
 "买水果" = "Buy fruit";
 
 "这项待办已经完成。点圆圈恢复，再点一次完成。" = "This to-do is already complete. Click the circle to reopen it, then click again to finish.";
-"上方是待办日期，下方是留出的时间。点开刚才的时间块。" = "Dates are above and reserved time is below. Open the block you just scheduled.";
+"上方是待办日期，下方是时间线。双击刚才时间块内的空白处，打开“编辑安排”。" = "Task dates are above and the timeline is below. Double-click an empty spot inside your time block to edit it.";
 "DayVDO 新手引导" = "Getting Started with DayVDO";
-"欢迎使用DayVDO，本教程大约2-3分钟，帮你熟悉基础功能。" = "Welcome to DayVDO! This two- to three-minute tutorial shows you the basics.";
+"创建、安排并完成一项待办，约需 2–3 分钟。" = "Create, schedule, and complete a to-do in about 2–3 minutes.";
 "右边是要做的事，左边按小时排列的是今天的时间线。把事情放到几点，就为它留出那段时间。" = "Your to-dos are on the right. The hours on the left show today’s timeline. Place a to-do at a time to reserve time for it.";
 "按住右侧刚建的待办，拖到左侧想开始的时间后松开。也可以右键点待办，选择「安排时间…」。" = "Drag the new to-do from the right to a start time on the left, then release. You can also right-click the to-do and choose Schedule Time…";
 "月视图可以一眼看到哪些天有待办。点击工具栏中的「周」，查看一周里每天的具体时间安排。" = "The month view shows which days have to-dos. Click Week in the toolbar to see the scheduled times for each day.";

@@ -5,18 +5,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SchedulePopoverRequest: Identifiable, Equatable {
-    enum Mode: Equatable { case details, editor }
+    enum Mode: Equatable { case editor, todoEditor }
 
     var id = UUID()
     var scheduleID: UUID
     var mode: Mode
-
-    static func details(_ scheduleID: UUID) -> Self {
-        Self(scheduleID: scheduleID, mode: .details)
-    }
+    var clickLocation: CGPoint?
 
     static func editor(_ scheduleID: UUID) -> Self {
         Self(scheduleID: scheduleID, mode: .editor)
+    }
+
+    static func doubleClick(_ schedule: DaySchedule, onTitle: Bool, at location: CGPoint) -> Self {
+        Self(scheduleID: schedule.id, mode: onTitle && schedule.todoID != nil ? .todoEditor : .editor,
+             clickLocation: location)
     }
 }
 
@@ -234,7 +236,7 @@ struct DayTimelineView: View {
                 if let latest = store.schedule(withID: request.scheduleID) {
                     SchedulePopoverView(
                         schedule: latest,
-                        startsEditing: request.mode == .editor,
+                        mode: request.mode,
                         editTodo: editTodo,
                         close: { presentation = nil }
                     )
@@ -254,12 +256,11 @@ struct DayTimelineView: View {
                         return
                     }
                     guard statusFrames[hit.id]?.contains(hit.point) != true else { return }
-                    if count == 2 {
-                        if titleFrames[hit.id]?.contains(hit.point) == true {
-                            editScheduleTodo(hit.id)
-                        } else {
-                            showSchedule(hit.id, mode: .editor)
-                        }
+                    if count == 2, let schedule = store.schedule(withID: hit.id) {
+                        selectedID = hit.id
+                        isFocused = true
+                        presentation = .doubleClick(schedule, onTitle: titleFrames[hit.id]?.contains(hit.point) == true,
+                                                    at: location)
                     } else if count == 1 {
                         selectSchedule(hit.id)
                     }
@@ -413,8 +414,8 @@ struct DayTimelineView: View {
                     NotificationCenter.default.post(name: .scheduleEditorSubmit, object: id)
                     return .handled
                 }
-                guard let selected = store.schedule(withID: selectedID) else { return .ignored }
-                showSchedule(selected.id, mode: .editor); return .handled
+                guard presentation == nil, let selected = store.schedule(withID: selectedID) else { return .ignored }
+                editSchedule(selected.id); return .handled
             }
 
         }
@@ -600,7 +601,7 @@ struct DayTimelineView: View {
             }
             Button(L10n.string("编辑安排")) {
                 // Present after the native context menu has closed.
-                DispatchQueue.main.async { showSchedule(schedule.id, mode: .editor) }
+                DispatchQueue.main.async { editSchedule(schedule.id) }
             }
             Button(L10n.string("移除安排"), role: .destructive) {
                 presentation = nil
@@ -622,7 +623,7 @@ struct DayTimelineView: View {
                 Button(L10n.string("编辑任务")) { editScheduleTodo(schedule.id) }
             }
         }
-        .accessibilityAction(named: Text(L10n.string("编辑安排"))) { showSchedule(schedule.id, mode: .editor) }
+        .accessibilityAction(named: Text(L10n.string("编辑安排"))) { editSchedule(schedule.id) }
         .accessibilityAction(named: Text(L10n.string("移除安排"))) {
             presentation = nil
             store.deleteSchedule(schedule.id)
@@ -716,15 +717,15 @@ struct DayTimelineView: View {
             selectSchedule(id)
             editTodo(todo)
         } else {
-            showSchedule(id, mode: .editor)
+            editSchedule(id)
         }
     }
 
-    private func showSchedule(_ id: UUID, mode: SchedulePopoverRequest.Mode) {
+    private func editSchedule(_ id: UUID) {
         guard displayed.contains(where: { $0.id == id && $0.interval(on: day) != nil }) else { return }
         selectedID = id
         isFocused = true
-        presentation = mode == .editor ? .editor(id) : .details(id)
+        presentation = .editor(id)
     }
 
     /// Attach the native popover to the stable scroll viewport, not to a
@@ -734,6 +735,9 @@ struct DayTimelineView: View {
         width: CGFloat,
         height: CGFloat
     ) -> UnitPoint {
+        if let location = presentation?.clickLocation {
+            return TimelinePopoverAnchor.point(at: location, in: CGSize(width: width + reservedTrailingWidth, height: height))
+        }
         guard let placement = placements.first(where: { $0.id == presentation?.scheduleID }) else {
             return .center
         }

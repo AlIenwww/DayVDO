@@ -4,14 +4,27 @@
 
 ## English
 
-### v0.9.3 — Safer backups and faster project lists
+### v0.9.3 — Backups, performance, and interface refinements
 
-- When the main data file is missing or damaged, DayVDO opens the latest readable automatic backup in read-only mode. Choose **Restore Latest Backup** to resume editing. Backups from earlier versions are also supported.
+**Improved**
+
+- Redesigned the DayVDO app icon.
 - New automatic backups live in `Backups/Automatic`. DayVDO keeps the latest five there and leaves files in the parent `Backups` folder untouched.
 - Large projects load their visible tasks first. Expanding, searching and scrolling a long project requires less work, and changing a task's status updates only the affected indexes.
 - Switching from a busy calendar week to All To-Dos releases the outgoing time blocks sooner. At startup, DayVDO prepares project task order when first needed and still opens with your saved plans in place.
-- Saving an unchanged project or tag now closes its editor. The Today list exposes the same tasks to VoiceOver that it shows onscreen, including when a section is collapsed. Settings also clarifies which deletions require confirmation.
-- Tutorial clips play on a continuous loop while their topic is open.
+- Added dark versions of the tutorial recordings that follow the app's appearance. Videos loop automatically, start from the beginning when switching topics, and stop when the tutorial closes.
+- Refined the getting-started welcome page, language and appearance controls, and practice prompts.
+- On an empty timeline for today, **Nothing scheduled** now appears below the current-time line.
+- Replaced pencil icons with text labels on edit controls in to-do and project menus and in project and tag management.
+- Redesigned the time-block editor and unified its popover layout in Today and Calendar. Double-click a linked block's title to edit its to-do, or elsewhere on the block to edit its schedule. The popover opens beside the clicked location.
+- Single-clicking a time block in Calendar now selects it without opening a popover.
+- Renamed the deletion confirmation setting to **Confirm before deleting to-dos**.
+
+**Fixed**
+
+- Fixed an empty to-do list appearing when the main data file was missing despite an available backup. DayVDO now opens the latest readable automatic backup in read-only mode when the main file is missing or damaged. Choose **Restore Latest Backup** to resume editing. Backups from earlier versions are also supported.
+- Fixed the editor staying open when saving an existing project or tag without making changes.
+- Fixed VoiceOver reaching hidden to-dos in Today after hiding completed items or collapsing a group.
 - Fixed animation switches for completing to-dos, changing task status in Calendar, opening date details from **Show More**, and navigating or snapping the calendar.
 
 ### v0.9.2 — Tutorials and calendar fixes
@@ -295,15 +308,28 @@
 
 ## 简体中文
 
-### v0.9.3 — 备份恢复与大项目列表提速
+### v0.9.3 — 备份恢复、性能与界面改进
 
-- 主数据文件丢失或损坏时，DayVDO 会以只读方式打开最近一份可用的自动备份。点击「恢复最近备份」即可继续编辑，也支持恢复旧版本的自动备份。
+**改进**
+
+- 重新设计 DayVDO 应用图标。
 - 新的自动备份存入 `Backups/Automatic`，保留最近五份。原 `Backups` 目录里的旧备份和手动存放的文件都会保留。
 - 大项目优先加载屏幕内的子任务，展开、搜索和滚动长列表时更流畅。切换单条待办的完成状态时，只更新受影响的索引。
 - 从时间块密集的日历周切到「总待办」时，更快释放离开页面的时间块。启动时按需准备项目内的任务顺序，第一屏仍直接显示已保存的安排。
-- 打开已有项目或标签，直接点「保存」即可关闭编辑窗口。「今日待办」中，VoiceOver 会跟随列表的筛选和展开状态。设置中也明确了删除确认适用的对象。
-- 打开教程后，当前专题的视频会自动循环播放，切换专题后从头播放新的视频。
-- 修复部分动画开关未生效的问题。切换待办状态、从“更多”打开日期详情、切换周视图和月视图滚动吸附时，都会遵循对应的动画设置。
+- 教程演示视频新增深色版本，随应用外观切换。打开后自动循环播放，切换专题时从头播放对应视频，关闭教程后停止播放。
+- 调整新手引导欢迎页、语言与外观控件及练习提示框的排版。
+- 当天没有安排时，「这一天暂无安排」提示显示在当前时间指示线下方。
+- 将待办和项目菜单、项目与标签管理中的铅笔编辑图标改为文字标签。
+- 重新排版安排编辑器，统一「今日安排」和「日历」中的弹窗样式。双击关联时间块的标题可编辑原待办，双击块内其他位置可编辑安排，弹窗在点击位置旁展开。
+- 日历中单击时间块即可选中，双击进入编辑。
+- 将设置中的删除确认选项改名为「删除待办前询问」。
+
+**修复**
+
+- 修复主数据文件丢失后，有备份却显示空待办列表的问题。主数据丢失或损坏时，会以只读方式打开最近一份可用的自动备份，点击「恢复最近备份」即可继续编辑，也支持恢复旧版本的自动备份。
+- 修复编辑已有项目或标签时，未作修改直接点「保存」却无法关闭弹窗的问题。
+- 修复「今日安排」中隐藏已完成项或收起分组后，VoiceOver 仍能选中隐藏待办的问题。
+- 修复部分动画开关未生效的问题。切换待办状态、从「更多」打开日期详情、切换周视图和月视图滚动吸附时，都会遵循对应的动画设置。
 
 ### v0.9.2 — 新手教程与日历修复
 

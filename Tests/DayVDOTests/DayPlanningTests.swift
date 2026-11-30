@@ -127,14 +127,15 @@ final class DayPlanningTests: XCTestCase {
         XCTAssertEqual(hidden.map(\.kind), [.unscheduled, .scheduled])
     }
 
-    func testSchedulePopoverRequestsDistinguishDetailsAndEditingPresentations() {
-        let scheduleID = UUID()
-        let details = SchedulePopoverRequest.details(scheduleID)
-        let editor = SchedulePopoverRequest.editor(scheduleID)
-        XCTAssertEqual(details.scheduleID, scheduleID)
-        XCTAssertEqual(details.mode, .details)
-        XCTAssertEqual(editor.mode, .editor)
-        XCTAssertNotEqual(details.id, editor.id)
+    func testDoubleClickChoosesEditorByTarget() {
+        let schedule = DaySchedule(startDay: friday, startMinute: 540, durationMinutes: 30, content: .todo(UUID()))
+        let click = CGPoint(x: 100, y: 50)
+        let title = SchedulePopoverRequest.doubleClick(schedule, onTitle: true, at: click)
+        let body = SchedulePopoverRequest.doubleClick(schedule, onTitle: false, at: click)
+        XCTAssertEqual(title.mode, .todoEditor)
+        XCTAssertEqual(body.mode, .editor)
+        XCTAssertEqual(body.clickLocation, click)
+        XCTAssertEqual(body.scheduleID, schedule.id)
     }
 
     @MainActor

@@ -447,7 +447,7 @@ struct AllTodosView: View {
             }
         }
         .contextMenu {
-            Button(L10n.string("编辑项目"), systemImage: "pencil") { editingProject = project }
+            Button(L10n.string("编辑项目")) { editingProject = project }
             Button(L10n.string("添加子任务"), systemImage: "plus") {
                 setProjectExpanded(project.id, true, animated: true)
                 editingItem = store.newItem(in: project)

@@ -386,7 +386,7 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: path), data)
     }
 
-    func testCompletedTourCanPointToTutorialsInRealSettings() throws {
+    func testCompletedTourCanPointToTutorialsInRealSettings() async throws {
         let formal = store()
         let navigation = AppNavigation(store: formal)
         let guide = navigation.guide
@@ -407,7 +407,33 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(guide.progress.step, .done)
 
         navigation.settingsCategory = .help
-        navigation.navigate(to: .settings)
+        let host = NSHostingView(rootView: AppRootView(store: formal, navigation: navigation, guide: guide))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+
+        func sidebar(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView, table.numberOfRows == SidebarDestination.allCases.count {
+                return table
+            }
+            return view.subviews.lazy.compactMap { sidebar(in: $0) }.first
+        }
+        for _ in 0..<40 where sidebar(in: host) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let table = try XCTUnwrap(sidebar(in: host))
+        let settingsRow = try XCTUnwrap(SidebarDestination.allCases.firstIndex(of: .settings))
+        table.selectRowIndexes(IndexSet(integer: settingsRow), byExtendingSelection: false)
+        for _ in 0..<40 where guide.locations.rect(.helpCategory, in: host) == nil
+            && guide.locations.rect(.settingsCategories, in: host) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNotNil(guide.locations.rect(.helpCategory, in: host) ?? guide.locations.rect(.settingsCategories, in: host))
+        XCTAssertEqual(navigation.requestID, 1)
+        XCTAssertEqual(OnboardingSession(formal: formal).status(.tour), .completed)
         XCTAssertEqual(guide.status(.tour), .completed)
         XCTAssertNil(guide.practice)
         XCTAssertEqual(navigation.currentDestination, .settings)

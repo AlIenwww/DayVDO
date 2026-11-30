@@ -182,12 +182,20 @@ struct GuideCallout<Actions: View>: View {
             if let placement, placement.focus == focus {
                 GuideCalloutLayout(anchor: placement.rect, target: placement.target) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Text(message).font(.body).fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(message)
+                                .font(.body)
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         actions
                     }
-                    .padding(12)
-                    .frame(width: min(270, max(0, proxy.size.width - 20)), alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(width: min(284, max(0, proxy.size.width - 20)), alignment: .leading)
                     .background(.background, in: RoundedRectangle(cornerRadius: 10))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
                     .shadow(color: .black.opacity(opaque ? 0 : 0.12), radius: 5, y: 2)

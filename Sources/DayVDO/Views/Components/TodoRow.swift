@@ -107,7 +107,7 @@ struct TodoRow: View {
         .contentShape(Rectangle())
         .disabled(!store.canModify)
         .contextMenu {
-            Button(L10n.string("编辑"), systemImage: "pencil", action: onEdit)
+            Button(L10n.string("编辑"), action: onEdit)
             Divider()
             TodoStatusMenuItems(item: item)
             Divider()

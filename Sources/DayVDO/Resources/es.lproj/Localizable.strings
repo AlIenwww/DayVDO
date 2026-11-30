@@ -361,7 +361,7 @@
 "用项目和标签整理事情" = "Organiza con proyectos y etiquetas";
 "找回一项待办" = "Encuentra una tarea";
 "点＋，记下一件今天想做的事。" = "Pulsa + y escribe algo que quieras hacer hoy.";
-"在日历的周视图中，点开刚才安排的时间块。" = "Abre el bloque que acabas de crear en la vista semanal del calendario.";
+"在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。" = "En la vista semanal del calendario, haz doble clic en un espacio vacío dentro del bloque que acabas de crear para editarlo.";
 "在总待办找到这件事，点它左边的圆圈。" = "Búscala en Todas las tareas y pulsa el círculo a su lado.";
 "练习完成" = "Práctica completada";
 "编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。" = "Edita la tarea de ejemplo. Pon fechas distintas de inicio y vencimiento y una estimación de 30 minutos.";
@@ -404,9 +404,9 @@
 "买水果" = "Comprar fruta";
 
 "这项待办已经完成。点圆圈恢复，再点一次完成。" = "Ya está completada. Pulsa el círculo para reabrirla y otra vez para terminar.";
-"上方是待办日期，下方是留出的时间。点开刚才的时间块。" = "Arriba ves las fechas y abajo el tiempo reservado. Abre el bloque que creaste.";
+"上方是待办日期，下方是时间线。双击刚才时间块内的空白处，打开“编辑安排”。" = "Arriba están las fechas de las tareas y abajo, la línea de tiempo. Haz doble clic en un espacio vacío dentro de tu bloque para editarlo.";
 "DayVDO 新手引导" = "Primeros pasos con DayVDO";
-"欢迎使用DayVDO，本教程大约2-3分钟，帮你熟悉基础功能。" = "Te damos la bienvenida a DayVDO. Aprende lo básico en dos o tres minutos.";
+"创建、安排并完成一项待办，约需 2–3 分钟。" = "Crea, programa y completa una tarea en unos 2–3 minutos.";
 "右边是要做的事，左边按小时排列的是今天的时间线。把事情放到几点，就为它留出那段时间。" = "A la derecha están tus tareas. Las horas de la izquierda forman el horario de hoy. Coloca una tarea a una hora para reservarle ese tiempo.";
 "按住右侧刚建的待办，拖到左侧想开始的时间后松开。也可以右键点待办，选择「安排时间…」。" = "Arrastra la tarea nueva de la derecha hasta una hora de inicio a la izquierda y suéltala. También puedes hacer clic derecho y elegir «Programar…».";
 "月视图可以一眼看到哪些天有待办。点击工具栏中的「周」，查看一周里每天的具体时间安排。" = "La vista mensual muestra qué días tienen tareas. Pulsa «Semana» en la barra de herramientas para ver los horarios de cada día.";

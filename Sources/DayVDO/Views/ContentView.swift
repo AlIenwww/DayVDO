@@ -104,6 +104,7 @@ struct ContentView: View {
                 selection: Binding(get: { selection }, set: selectDestination),
                 themeColor: store.settings.themeColor
             ) {
+                if practiceGuide != nil, selection == .settings { return }
                 pagePresentation.presentSelection(prepareCalendar: prepareCalendarForEntry)
             }
             // Native List can retain row labels when only the locale changes.
@@ -171,8 +172,11 @@ struct ContentView: View {
             }
             .toolbar {
                 if let practiceGuide {
-                    ToolbarItem {
+                    ToolbarItem(placement: .primaryAction) {
                         GuidePracticeMenu(guide: practiceGuide)
+                    }
+                    if #available(macOS 26.0, *), displayedDestination != .settings {
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
                     }
                 }
                 if displayedDestination == .today {
@@ -246,6 +250,15 @@ struct ContentView: View {
 
     private var routedWorkspace: some View {
         workspace
+        .task(id: practiceGuide != nil && selection == .settings) {
+            // Switching to real Settings tears down this practice workspace.
+            // Let the sidebar finish committing its selection first.
+            guard let guide = practiceGuide, selection == .settings else { return }
+            await Task.yield()
+            guard !Task.isCancelled, guide.isPresented, selection == .settings else { return }
+            navigation.navigate(to: .settings)
+            if guide.isPresented { selection = displayedDestination }
+        }
         .onChange(of: pagePresentation.selection) { _, destination in
             if practiceGuide == nil {
                 navigation.currentDestination = destination ?? .today
@@ -346,17 +359,13 @@ struct ContentView: View {
     }
 
     private func selectDestination(_ destination: SidebarDestination?) {
-        if practiceGuide != nil, destination == .settings {
-            navigation.navigate(to: .settings)
-        } else {
-            if destination == .calendar, let guide = practiceGuide {
-                let day = guide.targetTodo?.startDay ?? guide.progress.day
-                browsing.calendarSelectedDate = day.date()
-                browsing.calendarCurrentMonth = day.date()
-                if let block = guide.targetSchedule { browsing.calendarWeekPosition.scrollMinute = CGFloat(max(0, block.startMinute - 30)) }
-            }
-            selection = destination
+        if destination == .calendar, let guide = practiceGuide {
+            let day = guide.targetTodo?.startDay ?? guide.progress.day
+            browsing.calendarSelectedDate = day.date()
+            browsing.calendarCurrentMonth = day.date()
+            if let block = guide.targetSchedule { browsing.calendarWeekPosition.scrollMinute = CGFloat(max(0, block.startMinute - 30)) }
         }
+        selection = destination
     }
 
     private func newTodo() {

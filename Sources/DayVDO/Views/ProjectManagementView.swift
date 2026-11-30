@@ -30,11 +30,10 @@ struct ProjectManagementView: View {
                         Label(project.title, systemImage: "folder")
                             .lineLimit(1)
                         Spacer()
-                        Button { editing = project } label: {
-                            Label(L10n.string("编辑大项目"), systemImage: "pencil")
-                                .labelStyle(.iconOnly)
-                        }
-                        .help(L10n.string("编辑大项目"))
+                        Button(L10n.string("编辑")) { editing = project }
+                            .fixedSize()
+                            .accessibilityLabel(L10n.string("编辑大项目"))
+                            .help(L10n.string("编辑大项目"))
                         Button(role: .destructive) { deleting = project } label: {
                             Label(L10n.string("删除项目"), systemImage: "trash")
                                 .labelStyle(.iconOnly)

@@ -19,5 +19,7 @@ enum AppClock {
             NotificationCenter.default.publisher(for: name)
                 .map { _ in Date.now }.eraseToAnyPublisher()
         }
-    ).share()
+    )
+    .receive(on: DispatchQueue.main)
+    .share()
 }

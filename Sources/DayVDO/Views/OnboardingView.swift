@@ -72,42 +72,70 @@ private struct GuideIntroduction: View {
         .first
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let icon = Self.icon {
-                Image(nsImage: icon).resizable().frame(width: 56, height: 56)
-                    .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(alignment: .center, spacing: 14) {
+                    if let icon = Self.icon {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 60, height: 60)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L10n.string(GuideCourse.tour.title))
+                            .font(.title.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(guide.needsReset ? (guide.error ?? "") : L10n.string("创建、安排并完成一项待办，约需 2–3 分钟。"))
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if !guide.needsReset {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.string("语言与外观"))
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        VStack(spacing: 0) { AppearancePreferencesView() }
+                            .labeledContentStyle(SettingsRowStyle())
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 2)
+                            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+                            .id(store.settings.language)
+                            .disabled(!store.canModify)
+                    }
+                    if guide.error != nil { GuideSaveMessage(guide: guide) }
+                }
             }
-            Text(L10n.string(GuideCourse.tour.title)).font(.title.bold())
-            if guide.needsReset {
-                Text(guide.error ?? "")
-                HStack {
+            .padding(.horizontal, 24)
+            .padding(.vertical, 22)
+
+            Divider()
+            HStack(spacing: 12) {
+                if guide.needsReset {
                     Button(L10n.string("退出练习")) { guide.discardAndClose() }
-                    Button(L10n.string("重新开始")) { guide.restart() }
-                }
-            } else {
-                Text(L10n.string("欢迎使用DayVDO，本教程大约2-3分钟，帮你熟悉基础功能。"))
-                    .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.string("语言与外观")).font(.headline)
-                    VStack(spacing: 0) { AppearancePreferencesView() }
-                        .labeledContentStyle(SettingsRowStyle())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-                        .id(store.settings.language)
-                        .disabled(!store.canModify)
-                }
-                GuideSaveMessage(guide: guide)
-                HStack {
                     Spacer()
+                    Button(L10n.string("重新开始")) { guide.restart() }
+                        .buttonStyle(.borderedProminent)
+                } else {
                     Button(L10n.string("直接使用 DayVDO")) {
                         if guide.close(skipping: true) { navigation.navigate(to: .today) }
                     }
-                        .keyboardShortcut(.cancelAction)
-                    Button(L10n.string("开始练习")) { guide.startTour() }.keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button(L10n.string("开始练习")) { guide.startTour() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
                 }
             }
-        }.padding(24).frame(width: 460).interactiveDismissDisabled()
+            .controlSize(.large)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 484)
+        .interactiveDismissDisabled()
     }
 }
 
@@ -128,7 +156,19 @@ struct GuidePracticeMenu: View {
             Button(L10n.string("显示当前目标")) { guide.revealRequest += 1 }
             Button(L10n.string("暂停并退出")) { _ = guide.close() }
             Button(L10n.string("重新开始")) { confirmsRestart = true }
-        } label: { Text(L10n.string("练习")) }
+        } label: {
+            HStack(spacing: 7) {
+                Text(L10n.string("练习"))
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .fixedSize()
+            .padding(.horizontal, 8)
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(L10n.string("练习"))
         .confirmationDialog(L10n.string("重新开始练习？"), isPresented: $confirmsRestart) {
             Button(L10n.string("重新开始"), role: .destructive) { guide.restart() }
             Button(L10n.string("取消"), role: .cancel) {}
@@ -190,7 +230,7 @@ struct PracticeHint: View {
         if step == .complete && guide.targetTodo?.isCompleted == true {
             return L10n.string("这项待办已经完成。点圆圈恢复，再点一次完成。")
         }
-        if step == .locate && page == .calendar { return L10n.string("上方是待办日期，下方是留出的时间。点开刚才的时间块。") }
+        if step == .locate && page == .calendar { return L10n.string("上方是待办日期，下方是时间线。双击刚才时间块内的空白处，打开“编辑安排”。") }
         if step == .search, let title = guide.targetTodo?.title { return L10n.format("在总待办搜索“%@”。", title) }
         return L10n.string(step.title)
     }

@@ -209,13 +209,11 @@ struct TaskTagManagementView: View {
                         Text(L10n.format("%lld 项", store.tagUsageCount(tag)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Button {
-                            editingTag = tag
-                        } label: {
-                            Image(systemName: "pencil")
-                        }
-                        .buttonStyle(.borderless)
-                        .help(L10n.string("编辑标签"))
+                        Button(L10n.string("编辑")) { editingTag = tag }
+                            .fixedSize()
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(L10n.string("编辑标签"))
+                            .help(L10n.string("编辑标签"))
                         Button {
                             deletingTag = tag
                         } label: {
