@@ -4,6 +4,22 @@
 
 ## English
 
+### v1.0.0 — In-app updates, backups, and calendar refinements
+
+**Added**
+
+- Added **DayVDO → Check for Updates…** in the menu bar. DayVDO checks for updates automatically by default. Enable automatic downloads and installation in **Settings → About**.
+- Added **Export Backup…** and **Restore from Backup…** under **Settings → Data**. A backup includes to-dos, projects, tags, time blocks, and settings. You can use it to move your data to another Mac and review an item count before confirming a restore.
+
+**Improved**
+
+- Reduced whole-week snapping in Calendar’s week view, so short horizontal scrolls are more likely to stop on the day you intended.
+- The popover opened by double-clicking a time block in Today or Calendar’s week view now follows the block as you scroll.
+
+**Fixed**
+
+- Fixed an issue where the sidebar highlighted the selected page while the main view sometimes stayed on the previous page.
+
 ### v0.9.3 — Backups, performance, and interface refinements
 
 **Improved**
@@ -307,6 +323,22 @@
 - Added locally stored to-dos with notes, due dates, priorities, and completion status.
 
 ## 简体中文
+
+### v1.0.0 — 应用内更新、备份与日历改进
+
+**新增**
+
+- 在菜单栏的「DayVDO」菜单中新增「检查更新…」。默认自动检查新版本，可在「设置 → 关于」开启自动下载并安装更新。
+- 在「设置 → 数据」新增「导出备份…」和「从备份恢复…」。备份包含待办、项目、标签、安排和设置，可用于迁移到另一台 Mac。确认恢复前可以查看各类数据的数量。
+
+**改进**
+
+- 减弱日历周视图横向滚动时的整周吸附，小幅滑动时更容易停在想看的日期。
+- 在「今日安排」或日历周视图双击安排后，弹窗会跟着安排一起滚动。
+
+**修复**
+
+- 修复侧栏已选中目标页面、右侧偶尔还停留在旧页面的问题。
 
 ### v0.9.3 — 备份恢复、性能与界面改进
 
