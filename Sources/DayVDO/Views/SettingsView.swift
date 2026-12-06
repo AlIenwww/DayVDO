@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var store: TodoStore
     @EnvironmentObject private var navigation: AppNavigation
+    @Environment(\.lessonSession) private var practice
     @State private var isManagingTags = false
     @State private var isManagingProjects = false
 
@@ -12,6 +13,7 @@ struct SettingsView: View {
             Divider()
             ScrollView {
                 pane
+                    .disabled(store.isRestoringBackup && navigation.settingsCategory != .data)
                     .frame(maxWidth: 440, alignment: .leading)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 22)
@@ -100,6 +102,9 @@ struct SettingsView: View {
                 .disabled(!store.canModify)
         case .shortcuts:
             ShortcutSettingsView()
+        case .data:
+            SettingsDataView()
+                .disabled(practice != nil)
         case .help:
             SettingsHelpView(guide: navigation.guide)
         case .about:
@@ -463,6 +468,8 @@ private struct GlossarySheet: View {
 }
 
 private struct SettingsAboutView: View {
+    @Environment(\.appUpdater) private var updater
+
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -477,6 +484,11 @@ private struct SettingsAboutView: View {
             }
 
             Divider()
+
+            if let updater, updater.isAvailable {
+                UpdateSettingsView(updater: updater)
+                Divider()
+            }
 
             HStack(spacing: 12) {
                 Image("GitHubMark", bundle: .module)
@@ -511,6 +523,24 @@ private struct SettingsAboutView: View {
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             // `swift run` launches a bare executable without an Info.plist. The
             // shipped app always takes the version from its bundle above.
-            ?? "0.9.3"
+            ?? "1.0.0"
+    }
+}
+
+private struct UpdateSettingsView: View {
+    @ObservedObject var updater: AppUpdater
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(L10n.string("自动检查更新"), isOn: Binding(
+                get: { updater.checksAutomatically }, set: updater.setChecksAutomatically
+            ))
+            Toggle(L10n.string("自动下载并安装更新"), isOn: Binding(
+                get: { updater.installsAutomatically }, set: updater.setInstallsAutomatically
+            ))
+            .disabled(!updater.checksAutomatically)
+            Button(L10n.string("检查更新…"), action: updater.checkForUpdates)
+                .disabled(!updater.canCheckForUpdates)
+        }
     }
 }

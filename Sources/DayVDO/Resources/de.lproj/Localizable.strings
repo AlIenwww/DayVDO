@@ -429,3 +429,22 @@
 "练习日期" = "Übungsdatum";
 "模拟保存失败" = "Speicherfehler simulieren";
 "打开练习" = "Übung öffnen";
+
+/* Backup and software updates */
+"数据" = "Daten";
+"备份包括待办、项目、标签、时间块和设置。" = "Sicherungen enthalten Aufgaben, Projekte, Tags, Zeitblöcke und Einstellungen.";
+"导出备份…" = "Sicherung exportieren …";
+"从备份恢复…" = "Aus Sicherung wiederherstellen …";
+"替换当前数据？" = "Aktuelle Daten ersetzen?";
+"恢复备份" = "Sicherung wiederherstellen";
+"备份包含 %lld 项待办、%lld 个项目、%lld 个标签和 %lld 个时间块。恢复前会备份当前可读数据。" = "Diese Sicherung enthält %lld Aufgaben, %lld Projekte, %lld Tags und %lld Zeitblöcke. DayVDO sichert die lesbaren aktuellen Daten vor der Wiederherstellung.";
+"备份与恢复" = "Sicherung und Wiederherstellung";
+"好" = "OK";
+"备份已导出。" = "Sicherung exportiert.";
+"无法导出备份：%@" = "Sicherung konnte nicht exportiert werden: %@";
+"无法读取备份：%@" = "Sicherung konnte nicht gelesen werden: %@";
+"备份已恢复。" = "Sicherung wiederhergestellt.";
+"无法恢复备份：%@" = "Sicherung konnte nicht wiederhergestellt werden: %@";
+"自动检查更新" = "Automatisch nach Updates suchen";
+"自动下载并安装更新" = "Updates automatisch laden und installieren";
+"检查更新…" = "Nach Updates suchen …";

@@ -11,14 +11,20 @@ struct SchedulePopoverRequest: Identifiable, Equatable {
     var scheduleID: UUID
     var mode: Mode
     var clickLocation: CGPoint?
+    var offsetAtClick: CGFloat = 0
 
     static func editor(_ scheduleID: UUID) -> Self {
         Self(scheduleID: scheduleID, mode: .editor)
     }
 
-    static func doubleClick(_ schedule: DaySchedule, onTitle: Bool, at location: CGPoint) -> Self {
+    static func doubleClick(_ schedule: DaySchedule, onTitle: Bool, at location: CGPoint,
+                            offset: CGFloat = 0) -> Self {
         Self(scheduleID: schedule.id, mode: onTitle && schedule.todoID != nil ? .todoEditor : .editor,
-             clickLocation: location)
+             clickLocation: location, offsetAtClick: offset)
+    }
+
+    func location(at offset: CGFloat) -> CGPoint? {
+        clickLocation.map { CGPoint(x: $0.x, y: $0.y + offsetAtClick - offset) }
     }
 }
 
@@ -224,23 +230,17 @@ struct DayTimelineView: View {
                 ScheduleEditorView(schedule: schedule,
                     close: { creationDraft.wrappedValue = nil }, editTodo: editTodo)
             }
-            .popover(
-                item: $presentation,
-                attachmentAnchor: .point(popoverAttachmentPoint(
-                    placements: placements,
-                    width: timelineWidth,
-                    height: geometry.size.height
-                )),
-                arrowEdge: .trailing
-            ) { request in
-                if let latest = store.schedule(withID: request.scheduleID) {
-                    SchedulePopoverView(
-                        schedule: latest,
-                        mode: request.mode,
-                        editTodo: editTodo,
-                        close: { presentation = nil }
-                    )
-                    .id(request.id)
+            .background {
+                PositionedSchedulePopover(presentation: $presentation, point: popoverAttachmentPoint(
+                    placements: placements, width: timelineWidth, height: geometry.size.height
+                )) { request in
+                    if let latest = store.schedule(withID: request.scheduleID) {
+                        SchedulePopoverView(
+                            schedule: latest, mode: request.mode, editTodo: editTodo,
+                            close: { presentation = nil }
+                        )
+                        .id(request.id)
+                    }
                 }
             }
             .scrollDisabled(magnificationAnchor != nil)
@@ -260,7 +260,7 @@ struct DayTimelineView: View {
                         selectedID = hit.id
                         isFocused = true
                         presentation = .doubleClick(schedule, onTitle: titleFrames[hit.id]?.contains(hit.point) == true,
-                                                    at: location)
+                                                    at: location, offset: scrollOffset)
                     } else if count == 1 {
                         selectSchedule(hit.id)
                     }
@@ -728,18 +728,16 @@ struct DayTimelineView: View {
         presentation = .editor(id)
     }
 
-    /// Attach the native popover to the stable scroll viewport, not to a
-    /// disabled transparent overlay or a dynamic schedule block.
     private func popoverAttachmentPoint(
         placements: [DayPlanningPolicy.Placement],
         width: CGFloat,
         height: CGFloat
-    ) -> UnitPoint {
-        if let location = presentation?.clickLocation {
-            return TimelinePopoverAnchor.point(at: location, in: CGSize(width: width + reservedTrailingWidth, height: height))
+    ) -> CGPoint {
+        if let location = presentation?.location(at: scrollOffset) {
+            return CGPoint(x: location.x, y: min(height, max(0, location.y)))
         }
         guard let placement = placements.first(where: { $0.id == presentation?.scheduleID }) else {
-            return .center
+            return CGPoint(x: width / 2, y: height / 2)
         }
         let available = max(1, width - gutter - 8)
         let columnWidth = available / CGFloat(placement.columnCount)
@@ -747,10 +745,7 @@ struct DayTimelineView: View {
         let x = gutter + CGFloat(placement.column + 1) * columnWidth - 10
         let y = CGFloat(placement.interval.lowerBound) * pixelsPerMinute
             + 12 - scrollOffset + min(20, blockHeight / 2)
-        return UnitPoint(
-            x: min(0.98, max(0.02, x / max(1, width + reservedTrailingWidth))),
-            y: min(0.98, max(0.02, y / max(1, height)))
-        )
+        return CGPoint(x: x, y: min(height, max(0, y)))
     }
 
     private func dismissOffscreenPopover() {

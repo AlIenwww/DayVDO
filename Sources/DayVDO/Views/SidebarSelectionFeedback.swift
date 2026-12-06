@@ -37,7 +37,14 @@ final class SidebarPagePresentation {
                 }
             }
             async let calendarReady = preparation?.wait(until: deadline) ?? true
+            // A drag or modal session can suppress the window update notification.
+            let fallback = Task {
+                do { try await ContinuousClock().sleep(until: deadline) }
+                catch { return }
+                windowUpdate.finish()
+            }
             await windowUpdate.wait()
+            fallback.cancel()
             let ready = await calendarReady
             guard !Task.isCancelled, self.requestID == id,
                   destination == (self.selection ?? .today) else { return }

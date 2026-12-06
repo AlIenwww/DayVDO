@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, animation, planning, calendar, shortcuts, help, about
+    case general, animation, planning, calendar, shortcuts, data, help, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .planning: "待办与安排"
         case .calendar: "日历"
         case .shortcuts: "快捷键"
+        case .data: "数据"
         case .help: "帮助"
         case .about: "关于"
         }
@@ -22,6 +23,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .planning: "checklist"
         case .calendar: "calendar"
         case .shortcuts: "keyboard"
+        case .data: "externaldrive"
         case .help: "questionmark.circle"
         case .about: "info.circle"
         }

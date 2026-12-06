@@ -165,14 +165,15 @@ struct CalendarWeekTimeline: View {
             }
         }
         .coordinateSpace(name: "weekTimeViewport")
-        .popover(item: $presentation, attachmentAnchor: presentationAnchor,
-                 arrowEdge: presentation?.clickLocation == nil ? nil : .trailing) { request in
-            if let schedule = store.schedule(withID: request.scheduleID) {
-                SchedulePopoverView(schedule: schedule, mode: request.mode,
-                    editTodo: { item in presentation = nil; DispatchQueue.main.async { editTodo(item) } },
-                    close: { presentation = nil })
-                    .onAppear { if request.mode == .editor { guide?.inspected(schedule.id) } }
-                    .id(request.id)
+        .background {
+            PositionedSchedulePopover(presentation: $presentation, point: presentationAnchor) { request in
+                if let schedule = store.schedule(withID: request.scheduleID) {
+                    SchedulePopoverView(schedule: schedule, mode: request.mode,
+                        editTodo: { item in presentation = nil; DispatchQueue.main.async { editTodo(item) } },
+                        close: { presentation = nil })
+                        .onAppear { if request.mode == .editor { guide?.inspected(schedule.id) } }
+                        .id(request.id)
+                }
             }
         }
         .alert(L10n.string("已达到预计时长"), isPresented: Binding(
@@ -445,13 +446,15 @@ struct CalendarWeekTimeline: View {
         selectedID = schedule.id
         if count == 2 {
             presentation = .doubleClick(schedule, onTitle: clickRegions[.title(fragment)]?.contains(gridPoint) == true,
-                                        at: location)
+                                        at: location, offset: offset)
         }
     }
 
-    private var presentationAnchor: PopoverAttachmentAnchor {
-        guard let location = presentation?.clickLocation else { return .rect(.bounds) }
-        return .point(TimelinePopoverAnchor.point(at: location, in: size))
+    private var presentationAnchor: CGPoint {
+        guard let location = presentation?.location(at: offset) else {
+            return CGPoint(x: size.width / 2, y: size.height / 2)
+        }
+        return CGPoint(x: location.x, y: min(size.height, max(0, location.y)))
     }
 
     private func resizeHandleHeight(for height: CGFloat) -> CGFloat { min(6, height / 3) }

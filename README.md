@@ -28,7 +28,7 @@ DayVDO 是一款原生 macOS 应用，把待办清单、每日时间线和日历
 
 ### 从源码运行
 
-DayVDO 仍在开发中，目前可从源码运行。构建需要带 macOS 27 SDK 的完整 Xcode 27，Swift 工程没有第三方依赖。最低运行版本设为 macOS 15，当前版本的开发和实机验证使用 macOS 27。
+DayVDO 仍在开发中，目前可从源码运行。构建需要带 macOS 27 SDK 的完整 Xcode 27。SwiftPM 会在首次构建时下载自动更新框架 Sparkle。最低运行版本设为 macOS 15，当前版本的开发和实机验证使用 macOS 27。
 
 ```sh
 git clone https://github.com/AlIenwww/DayVDO.git
@@ -50,6 +50,8 @@ python3 Scripts/build_app.py --configuration release --output-dir dist/local-rel
 ### 本地数据
 
 常规运行时，待办、项目、标签、安排及其设置保存在本机的 `~/Library/Application Support/DayVDO/todos.json`。最近 5 份自动快照保存在同目录的 `Backups/Automatic/` 中。升级前的备份仍可从 `Backups/` 恢复。
+
+要迁移到另一台 Mac，可以在 **设置 → 数据** 导出备份，再在另一台 Mac 上从该文件恢复。
 
 </details>
 
@@ -78,7 +80,7 @@ In **Settings → Help**, choose **Start practice** under **Getting started** to
 
 ### Run from source
 
-DayVDO is in development and can be run from source. Building requires the full Xcode 27 installation with the macOS 27 SDK. The Swift package has no third-party dependencies. The deployment target is macOS 15. The current version is developed and tested on macOS 27.
+DayVDO is in development and can be run from source. Building requires the full Xcode 27 installation with the macOS 27 SDK. SwiftPM downloads the Sparkle update framework on the first build. The deployment target is macOS 15. The current version is developed and tested on macOS 27.
 
 ```sh
 git clone https://github.com/AlIenwww/DayVDO.git
@@ -100,5 +102,7 @@ Run `xcrun swift test` to run the test suite. Some tests may open native windows
 ### Local data
 
 A regular run stores to-dos, projects, tags, time blocks, and their settings on your Mac in `~/Library/Application Support/DayVDO/todos.json`. The five most recent automatic snapshots are saved in `Backups/Automatic/`. Earlier versions’ snapshots can still be recovered from `Backups/`.
+
+To move your data to another Mac, export a backup under **Settings → Data**, then restore it from the same section on your other Mac.
 
 </details>

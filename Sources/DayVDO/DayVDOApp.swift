@@ -25,6 +25,7 @@ private struct DayVDOCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var navigation: AppNavigation
     @ObservedObject var store: TodoStore
+    @ObservedObject var updater: AppUpdater
 
     private func navigate(_ destination: SidebarDestination) {
         if destination != .settings, let actions {
@@ -39,6 +40,12 @@ private struct DayVDOCommands: Commands {
     var body: some Commands {
         PracticeUndoCommands(guide: navigation.guide, formalUndoManager: navigation.undoManager,
                              settings: store.settings)
+        CommandGroup(after: .appInfo) {
+            if updater.isAvailable {
+                Button(L10n.string("检查更新…"), action: updater.checkForUpdates)
+                    .disabled(!updater.canCheckForUpdates)
+            }
+        }
         CommandGroup(replacing: .appSettings) {
             Button(L10n.string("设置…")) { navigate(.settings) }
                 .keyboardShortcut(store.settings.shortcut(for: .settings).keyboardShortcut)
@@ -127,10 +134,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appearanceSubscription: AnyCancellable?
     private var legacyModalObservation: AnyCancellable?
     weak var guide: OnboardingSession?
+    weak var updater: AppUpdater?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        updater?.start()
         if #unavailable(macOS 15.4) {
             // Earlier systems expose the same policy on the native window.
             legacyModalObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification).sink {
@@ -163,14 +172,18 @@ struct DayVDOApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store: TodoStore
     @StateObject private var navigation: AppNavigation
+    @StateObject private var updater: AppUpdater
 
     init() {
         let initialStore = Self.makeStore()
         _store = StateObject(wrappedValue: initialStore)
         let initialNavigation = AppNavigation(store: initialStore)
         _navigation = StateObject(wrappedValue: initialNavigation)
+        let initialUpdater = AppUpdater()
+        _updater = StateObject(wrappedValue: initialUpdater)
         appDelegate.store = initialStore
         appDelegate.guide = initialNavigation.guide
+        appDelegate.updater = initialUpdater
     }
 
     private static func makeStore() -> TodoStore {
@@ -199,6 +212,7 @@ struct DayVDOApp: App {
             AppRootView(store: store, navigation: navigation, guide: navigation.guide)
                 .background { IconOnlyWindowToolbar() }
                 .environmentObject(store)
+                .environment(\.appUpdater, updater)
                 .environment(\.locale, store.settings.language.locale)
                 .accentColor(store.settings.themeColor?.color)
                 .tint(store.settings.themeColor?.color)
@@ -206,7 +220,7 @@ struct DayVDOApp: App {
         }
         .defaultSize(width: 1080, height: 720)
         .commands {
-            DayVDOCommands(navigation: navigation, store: store)
+            DayVDOCommands(navigation: navigation, store: store, updater: updater)
         }
 
     }

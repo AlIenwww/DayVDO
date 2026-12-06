@@ -511,3 +511,22 @@
 "练习日期" = "Practice day";
 "模拟保存失败" = "Simulate write failure";
 "打开练习" = "Open practice";
+
+/* Backup and software updates */
+"数据" = "Data";
+"备份包括待办、项目、标签、时间块和设置。" = "Backups include to-dos, projects, tags, time blocks, and settings.";
+"导出备份…" = "Export Backup…";
+"从备份恢复…" = "Restore from Backup…";
+"替换当前数据？" = "Replace your current data?";
+"恢复备份" = "Restore Backup";
+"备份包含 %lld 项待办、%lld 个项目、%lld 个标签和 %lld 个时间块。恢复前会备份当前可读数据。" = "This backup contains %lld to-dos, %lld projects, %lld tags, and %lld time blocks. DayVDO will back up your current readable data before restoring.";
+"备份与恢复" = "Backup and Restore";
+"好" = "OK";
+"备份已导出。" = "Backup exported.";
+"无法导出备份：%@" = "Could not export the backup: %@";
+"无法读取备份：%@" = "Could not read the backup: %@";
+"备份已恢复。" = "Backup restored.";
+"无法恢复备份：%@" = "Could not restore the backup: %@";
+"自动检查更新" = "Check for updates automatically";
+"自动下载并安装更新" = "Download and install updates automatically";
+"检查更新…" = "Check for Updates…";

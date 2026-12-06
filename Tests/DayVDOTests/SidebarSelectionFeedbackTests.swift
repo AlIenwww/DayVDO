@@ -80,6 +80,22 @@ final class SidebarSelectionFeedbackTests: XCTestCase {
         XCTAssertEqual(presentation.displayedDestination, .today)
     }
 
+    func testMissingWindowUpdateDoesNotLeaveThePreviousPageVisible() async {
+        let presentation = SidebarPagePresentation()
+        let window = NSWindow()
+        presentation.feedback.window = window
+        presentation.selection = .settings
+        presentation.presentSelection { nil }
+        XCTAssertEqual(presentation.displayedDestination, .today)
+
+        let deadline = ContinuousClock.now + .milliseconds(300)
+        while presentation.displayedDestination != .settings, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(presentation.displayedDestination, .settings)
+        XCTAssertFalse(window.isVisible)
+    }
+
     func testCalendarKeepsThePreviousPageUntilDataIsReady() async {
         let presentation = SidebarPagePresentation()
         let window = NSWindow()

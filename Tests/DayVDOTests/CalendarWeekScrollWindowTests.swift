@@ -8,14 +8,19 @@ final class CalendarWeekScrollPolicyTests: XCTestCase {
         XCTAssertEqual(target(start: 364, end: 365.2, duration: 0.8, velocity: 6), 365)
         XCTAssertEqual(target(start: 364, end: 362.8, duration: 0.8, velocity: -6), 363)
     }
-    func testShortFlickGoesToAdjacentWeekInReleaseDirection() {
-        XCTAssertEqual(target(start: 364, end: 365.1, duration: 0.12, velocity: 9), 371)
-        XCTAssertEqual(target(start: 364, end: 363.2, duration: 0.12, velocity: -9), 357)
-        XCTAssertEqual(target(start: 365, end: 365.8, duration: 0.12, velocity: -9), 357)
+    func testShortFlickStopsAtANearbyDayEvenWithFastRelease() {
+        XCTAssertEqual(target(start: 364, end: 365.1, duration: 0.12, velocity: 9), 365)
+        XCTAssertEqual(target(start: 364, end: 361.9, duration: 0.12, velocity: -20), 362)
+        XCTAssertEqual(target(start: 365, end: 365.8, duration: 0.12, velocity: -9), 366)
     }
     func testLongFlickUsesDeceleratedPositionAndSnapsToWeek() {
         XCTAssertEqual(target(start: 364, end: 369, duration: 0.12, velocity: 20, current: 385.6), 385)
         XCTAssertEqual(target(start: 364, end: 359, duration: 0.12, velocity: -20, current: 343.4), 343)
+    }
+    func testLongFlickFarFromWeekBoundaryOrWithAReversedReleaseUsesDaySnap() {
+        XCTAssertEqual(target(start: 364, end: 367, duration: 0.12, velocity: 20), 367)
+        XCTAssertEqual(target(start: 364, end: 359, duration: 0.12, velocity: -20, current: 346.4), 346)
+        XCTAssertEqual(target(start: 364, end: 368, duration: 0.12, velocity: -20), 368)
     }
     func testCoarseWheelAndStationaryGestureDoNotJumpAWeek() {
         XCTAssertEqual(target(start: 364, end: 365.1, duration: 0.12, velocity: 9, precise: false), 365)
@@ -271,8 +276,8 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(8))
         }
         try await settle(host)
-        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 7))
-        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700, accuracy: 1)
+        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 1))
+        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 700 + 100, accuracy: 1)
         for step in 0...12 {
             _ = router.route(wheel(dx: step == 0 || step == 12 ? 0 : -50, dy: 0,
                 phase: step == 0 ? 1 : (step == 12 ? 4 : 2), in: window), pressedMouseButtons: 0)
@@ -288,17 +293,15 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             if step == 30 { XCTAssertEqual(event.momentumPhase, .ended) }
             XCTAssertTrue(router.route(event, pressedMouseButtons: 0))
             if step < 30 {
-                pager.contentView.scroll(to: CGPoint(x: releasedX + CGFloat(step + 1) * 30, y: 0))
+                pager.contentView.scroll(to: CGPoint(x: releasedX + CGFloat(step + 1) * 25, y: 0))
                 pager.reflectScrolledClipView(pager.contentView)
-                XCTAssertEqual(probe.firstDay, probe.original.adding(days: 7))
+                XCTAssertEqual(probe.firstDay, probe.original.adding(days: 1))
             }
             try await Task.sleep(for: .milliseconds(15))
         }
         try await settle(host)
-        XCTAssertGreaterThan(pager.contentView.bounds.minX, 54 * 700)
-        XCTAssertEqual(pager.contentView.bounds.minX / 700,
-            (pager.contentView.bounds.minX / 700).rounded(), accuracy: 0.01)
-        XCTAssertEqual(probe.original.distance(to: probe.firstDay) % 7, 0)
+        XCTAssertEqual(pager.contentView.bounds.minX, 54 * 700, accuracy: 1)
+        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 14))
     }
 
     func testScrollOnlyRefreshReusesHostedWeeksAndContentChangesStillUpdateThem() {
@@ -391,7 +394,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.14, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "A duplicate release cannot restart the gesture")
         try await settle(host)
-        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700, accuracy: 1)
+        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 700 + 100, accuracy: 1)
 
         let slow = time + 1
         _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: slow, in: window), pressedMouseButtons: 0)
@@ -399,7 +402,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: slow + 0.8, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "Slow release also starts immediately")
         try await settle(host)
-        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700 + 100, accuracy: 1)
+        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 700 + 200, accuracy: 1)
     }
 
     func testLongFlickWaitsOnlyForMomentumAndNewContactInterruptsSnap() async throws {

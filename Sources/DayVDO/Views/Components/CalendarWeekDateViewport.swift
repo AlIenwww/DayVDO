@@ -421,7 +421,7 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
             duration: max(0, time - start.time), releaseVelocityInWeeksPerSecond: velocity,
             usesPreciseDeltas: precise)
         release = snapshot
-        if case .momentumMonth = CalendarScrollPolicy.destination(for: snapshot) {
+        if CalendarWeekScrollPolicy.weekSnapDirection(for: snapshot) != nil {
             motion = .waitingForMomentum
             scheduleFallback { [weak self] in
                 guard let self, self.motion == .waitingForMomentum else { return }
@@ -550,20 +550,28 @@ extension NSView {
     }
 }
 
-/// Month view measures direct movement in rows (weeks). Here the same gesture
-/// is measured in columns (days), and its large snap boundary is a week.
 enum CalendarWeekScrollPolicy {
+    private static let minimumWeekFlickDistance: CGFloat = 2.5
+    private static let weekSnapTolerance: CGFloat = 1.5
+
+    static func weekSnapDirection(for release: CalendarGestureSnapshot) -> CalendarScrollDirection? {
+        let movement = release.directMovementInWeeks
+        guard abs(movement) >= minimumWeekFlickDistance,
+              case let .momentumMonth(direction) = CalendarScrollPolicy.destination(for: release),
+              direction == CalendarScrollDirection(signedMovement: movement) else { return nil }
+        return direction
+    }
+
     static func targetDay(release: CalendarGestureSnapshot?, currentDay: CGFloat) -> Int {
         guard let release else { return Int(currentDay.rounded()) }
-        switch CalendarScrollPolicy.destination(for: release) {
-        case .none:
+        let movement = release.directMovementInWeeks
+        guard let direction = CalendarScrollDirection(signedMovement: movement) else {
             return Int(release.startRow.rounded())
-        case let .nearestWeek(direction):
-            return CalendarScrollPolicy.nearestWeekIndex(for: currentDay, direction: direction)
-        case let .adjacentMonth(direction):
-            return Int(floor(release.startRow / 7)) * 7 + direction.rawValue * 7
-        case let .momentumMonth(direction):
-            return CalendarScrollPolicy.nearestWeekIndex(for: currentDay / 7, direction: direction) * 7
         }
+        if let flickDirection = weekSnapDirection(for: release) {
+            let boundary = CalendarScrollPolicy.nearestWeekIndex(for: currentDay / 7, direction: flickDirection) * 7
+            if abs(CGFloat(boundary) - currentDay) <= weekSnapTolerance { return boundary }
+        }
+        return CalendarScrollPolicy.nearestWeekIndex(for: currentDay, direction: direction)
     }
 }

@@ -76,15 +76,69 @@ actor TodoPersistence {
         try encoder.encode(snapshot).write(to: fileURL, options: .atomic)
     }
 
+    nonisolated static func readManualBackup(from url: URL) throws -> TodoSnapshot {
+        let data = try Data(contentsOf: url)
+        // The regular decoder allows fields absent from older files. A selected
+        // backup must still identify itself as data, so {} cannot erase a plan.
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["items"] is [Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let snapshot = try JSONDecoder().decode(TodoSnapshot.self, from: data)
+        guard snapshot.version > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        if snapshot.version == TodoSnapshot.currentVersion {
+            guard object["projects"] is [Any], object["tags"] is [Any],
+                  object["schedules"] is [Any], object["settings"] is [String: Any] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        return snapshot
+    }
+
+    func exportBackup(_ snapshot: TodoSnapshot, to destination: URL) throws {
+        let dataDirectory = fileURL.deletingLastPathComponent().resolvingSymlinksInPath()
+        let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
+        let resolved = destination.resolvingSymlinksInPath()
+        let protectedDirectories = ["Backups", "Corrupt", "Onboarding"].map {
+            dataDirectory.appendingPathComponent($0, isDirectory: true)
+        }
+        guard resolved.path != fileURL.resolvingSymlinksInPath().path,
+              !protectedDirectories.contains(where: { parent.path == $0.path || parent.path.hasPrefix($0.path + "/") }) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        try encoder.encode(snapshot).write(to: destination, options: .atomic)
+    }
+
+    func restoreManualBackup(
+        _ snapshot: TodoSnapshot, preserving previous: TodoSnapshot?,
+        preserveOriginalFile: Bool, generation: UInt64
+    ) throws {
+        guard generation >= latestGeneration else { throw CocoaError(.fileWriteUnknown) }
+        latestGeneration = generation
+        let replacement = try encoder.encode(snapshot)
+        let directory = fileURL.deletingLastPathComponent()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        if let previous {
+            let backups = directory.appendingPathComponent("Backups", isDirectory: true)
+            try prepareBackupDirectory(backups)
+            let destination = backups.appendingPathComponent("todos-\(Self.timestamp()).json")
+            try encoder.encode(previous).write(to: destination, options: .atomic)
+        }
+        if preserveOriginalFile, fileManager.fileExists(atPath: fileURL.path) {
+            let corrupt = directory.appendingPathComponent("Corrupt", isDirectory: true)
+            try prepareBackupDirectory(corrupt)
+            let destination = corrupt.appendingPathComponent("todos-corrupt-\(Self.timestamp()).json")
+            try fileManager.copyItem(at: fileURL, to: destination)
+        }
+        try replacement.write(to: fileURL, options: .atomic)
+    }
+
     private func createBackup(from data: Data) throws {
         let root = fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
         let directory = root.appendingPathComponent("Automatic", isDirectory: true)
         for folder in [root, directory] {
-            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-            let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard values.isDirectory == true, values.isSymbolicLink != true else {
-                throw CocoaError(.fileWriteInvalidFileName)
-            }
+            try prepareBackupDirectory(folder)
         }
         let destination = directory.appendingPathComponent("todos-\(Self.timestamp()).json")
         try data.write(to: destination, options: .atomic)
@@ -92,6 +146,14 @@ actor TodoPersistence {
         let snapshots = Self.backupFiles(in: directory).sorted { $0.modified > $1.modified }
         for backup in snapshots.dropFirst(5) {
             try? fileManager.removeItem(at: backup.url)
+        }
+    }
+
+    private func prepareBackupDirectory(_ directory: URL) throws {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else {
+            throw CocoaError(.fileWriteInvalidFileName)
         }
     }
 

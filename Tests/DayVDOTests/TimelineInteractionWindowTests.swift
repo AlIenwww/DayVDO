@@ -311,6 +311,76 @@ final class TimelineInteractionWindowTests: XCTestCase {
         }
     }
 
+    func testBothTimelinesMoveTheOpenArrangementEditorWhenScrolling() throws {
+        let fixture = makeWindow()
+        defer { close(fixture) }
+        for week in [false, true] {
+            if week {
+                fixture.window.contentView = NSHostingView(rootView: CalendarWeekTimeline(week: day,
+                    visibility: .init(showCompleted: true), hourHeight: .constant(90),
+                    scrollMinute: .constant(480), presentationCache: CalendarWeekPresentationCache(),
+                    editTodo: { _ in }).environmentObject(fixture.store))
+                settle()
+            }
+            let root = try XCTUnwrap(fixture.window.contentView)
+            let scroll = try XCTUnwrap(timelineScrollView(in: root))
+            doubleClick(screenPoint(x: 90, yFromTop: 141, in: fixture.window), in: fixture.window)
+            settle()
+            let editor = try XCTUnwrap(editorWindow(fixture), "Missing editor for week=\(week)")
+            let originalFrame = editor.frame
+            let clip = scroll.contentView
+            let oldOffset = clip.bounds.minY
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: oldOffset + 36))
+            scroll.reflectScrolledClipView(clip)
+            settle()
+            XCTAssertEqual(clip.bounds.minY - oldOffset, 36, accuracy: 1)
+            XCTAssertTrue(editorWindow(fixture) === editor, "Scrolling must retain the open editor")
+            XCTAssertEqual(editor.frame.minY - originalFrame.minY, 36, accuracy: 2, "week=\(week)")
+            XCTAssertEqual(editor.frame.minX, originalFrame.minX, accuracy: 2)
+            escape(in: editor)
+            settle()
+        }
+    }
+
+    private func timelineScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, (scroll.documentView?.bounds.height ?? 0) > 1500 { return scroll }
+        return view.subviews.lazy.compactMap { self.timelineScrollView(in: $0) }.first
+    }
+
+    func testWeekPopoverFollowsTheNativeHorizontalViewport() throws {
+        let schedule = DaySchedule(startDay: day.adding(days: 2), startMinute: 540, durationMinutes: 60,
+                                   content: .independent(title: "Horizontal scroll", notes: ""))
+        let fixture = makeWindow(additionalSchedules: [schedule])
+        defer { close(fixture) }
+        let cache = CalendarWeekPresentationCache()
+        let host = NSHostingView(rootView: CalendarWeekDateViewport(week: day, firstDay: day, leadingInset: 54,
+            settledAtDay: { _ in }) { week in
+                CalendarWeekTimeline(week: week, visibility: .init(showCompleted: true), hourHeight: .constant(90),
+                    scrollMinute: .constant(480), presentationCache: cache, gutter: 0, editTodo: { _ in })
+                    .environmentObject(fixture.store)
+            })
+        fixture.window.contentView = host
+        settle()
+        let pager = try XCTUnwrap(weekPager(in: host))
+        let x = pager.leadingInset + 2.5 * pager.columnWidth
+        doubleClick(screenPoint(x: x, yFromTop: 141, in: fixture.window), in: fixture.window)
+        settle()
+        let editor = try XCTUnwrap(editorWindow(fixture))
+        let initial = editor.frame
+        let oldOffset = pager.contentView.bounds.minX
+        pager.scroll(to: CGPoint(x: oldOffset + pager.columnWidth, y: 0), animated: false) {}
+        settle()
+        XCTAssertTrue(editorWindow(fixture) === editor)
+        XCTAssertEqual(editor.frame.minX - initial.minX, -pager.columnWidth, accuracy: 2)
+        XCTAssertEqual(editor.frame.minY, initial.minY, accuracy: 2)
+        escape(in: editor)
+        settle()
+    }
+
+    private func weekPager(in view: NSView) -> CalendarWeekHorizontalScrollView? {
+        (view as? CalendarWeekHorizontalScrollView) ?? view.subviews.lazy.compactMap { self.weekPager(in: $0) }.first
+    }
+
     private func pressDelete(in window: NSWindow) {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,

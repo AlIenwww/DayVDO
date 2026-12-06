@@ -328,6 +328,10 @@ struct ContentView: View {
             if case .recoveryRequired(let hasBackup, _) = store.persistenceIssue, hasBackup {
                 Button(L10n.string("恢复最近备份")) { store.restoreLatestBackup() }
             }
+            Button(L10n.string("从备份恢复…")) {
+                navigation.settingsCategory = .data
+                selectDestination(.settings)
+            }
             Button(L10n.string("以空白数据继续"), role: .destructive) {
                 isConfirmingEmptyRecovery = true
             }

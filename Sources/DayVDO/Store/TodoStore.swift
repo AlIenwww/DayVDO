@@ -48,8 +48,11 @@ final class TodoStore: ObservableObject {
     @Published private(set) var persistenceIssue: PersistenceIssue?
     @Published private(set) var isReadOnly = false
     @Published private(set) var isInitialLoading = false
+    @Published private(set) var isRestoringBackup = false
 
-    var canModify: Bool { !isInitialLoading && !isReadOnly }
+    var canModify: Bool { !isInitialLoading && !isReadOnly && !isRestoringBackup }
+    var canUseManualBackup: Bool { persistsToDisk && !isInitialLoading && recoveryTask == nil && !isRestoringBackup }
+    var canExportBackup: Bool { canUseManualBackup && (!isReadOnly || recoverySnapshot != nil) }
 
     weak var undoManager: UndoManager?
 
@@ -617,7 +620,34 @@ final class TodoStore: ObservableObject {
     var dataDirectoryURL: URL { fileURL.deletingLastPathComponent() }
 
     var hasPendingPersistence: Bool {
-        pendingSaveTask != nil || recoveryTask != nil || hasUnsavedChanges
+        pendingSaveTask != nil || recoveryTask != nil || hasUnsavedChanges || isRestoringBackup
+    }
+
+    func exportBackup(to url: URL) async throws {
+        guard canExportBackup else { throw CocoaError(.fileWriteUnknown) }
+        try await persistenceWriter.exportBackup(currentSnapshot(), to: url)
+    }
+
+    func restoreBackup(_ snapshot: TodoSnapshot) async throws {
+        guard canUseManualBackup else { throw CocoaError(.fileWriteUnknown) }
+        let previous = canExportBackup ? currentSnapshot() : nil
+        isRestoringBackup = true
+        saveGeneration &+= 1
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        defer {
+            isRestoringBackup = false
+            if hasUnsavedChanges { scheduleSave() }
+        }
+
+        try await persistenceWriter.restoreManualBackup(snapshot, preserving: previous,
+            preserveOriginalFile: isReadOnly, generation: saveGeneration)
+        applyLoadedSnapshot(snapshot)
+        undoManager?.removeAllActions(withTarget: self)
+        recoverySnapshot = nil
+        isReadOnly = false
+        hasUnsavedChanges = false
+        persistenceIssue = nil
     }
 
     func retryPersistence() {
@@ -636,7 +666,7 @@ final class TodoStore: ObservableObject {
     }
 
     func restoreLatestBackup() {
-        guard persistsToDisk, recoveryTask == nil else { return }
+        guard canUseManualBackup else { return }
         recoveryTask = Task { [weak self] in
             guard let self else { return }
             await restoreLatestBackupNow()
@@ -645,7 +675,7 @@ final class TodoStore: ObservableObject {
     }
 
     func restoreLatestBackupNow() async {
-        guard persistsToDisk, let recoverySnapshot else { return }
+        guard persistsToDisk, !isRestoringBackup, let recoverySnapshot else { return }
         do {
             try await persistenceWriter.replaceCorruptPrimary(with: recoverySnapshot)
             applyLoadedSnapshot(recoverySnapshot)
@@ -663,7 +693,7 @@ final class TodoStore: ObservableObject {
     }
 
     func continueWithEmptyData() {
-        guard persistsToDisk, recoveryTask == nil else { return }
+        guard canUseManualBackup else { return }
         recoveryTask = Task { [weak self] in
             guard let self else { return }
             await continueWithEmptyDataNow()
@@ -672,7 +702,7 @@ final class TodoStore: ObservableObject {
     }
 
     func continueWithEmptyDataNow() async {
-        guard persistsToDisk else { return }
+        guard persistsToDisk, !isRestoringBackup else { return }
         let empty = TodoSnapshot(items: [], projects: [], tags: [], settings: settings)
         do {
             try await persistenceWriter.replaceCorruptPrimary(with: empty)
@@ -693,8 +723,10 @@ final class TodoStore: ObservableObject {
     @discardableResult
     func flushPersistence() async -> Bool {
         guard persistsToDisk else { return true }
+        guard !isRestoringBackup else { return false }
         saveGeneration &+= 1
         while true {
+            guard !isRestoringBackup else { return false }
             let generation = saveGeneration
             pendingSaveTask?.cancel()
             pendingSaveTask = nil
@@ -720,6 +752,7 @@ final class TodoStore: ObservableObject {
 
     @discardableResult
     func prepareForTermination() async -> Bool {
+        guard !isRestoringBackup else { return false }
         if let recoveryTask {
             await recoveryTask.value
         }
@@ -791,7 +824,7 @@ final class TodoStore: ObservableObject {
     }
 
     private func scheduleSave(delayNanoseconds: UInt64 = 150_000_000) {
-        guard persistsToDisk, !isLoading, !isReadOnly else { return }
+        guard persistsToDisk, !isLoading, !isReadOnly, !isRestoringBackup else { return }
         hasUnsavedChanges = true
         saveGeneration &+= 1
         let generation = saveGeneration
@@ -858,6 +891,7 @@ final class TodoStore: ObservableObject {
     }
 
     private func restoreSnapshot(_ snapshot: TodoSnapshot, actionName: String) {
+        guard !isRestoringBackup else { return }
         let inverse = currentSnapshot()
         isApplyingUndo = true
         applyLoadedSnapshot(snapshot, preservingSettings: true)

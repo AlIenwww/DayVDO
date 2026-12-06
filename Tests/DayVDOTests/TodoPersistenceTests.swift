@@ -8,6 +8,95 @@ final class TodoPersistenceTests: XCTestCase {
         return directory.appendingPathComponent("todos.json")
     }
 
+    @MainActor
+    func testManualBackupRoundTripPreservesLinkedDataAndMakesPreRestoreBackup() async throws {
+        let file = try file()
+        let directory = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tag = TaskTag(name: "Focus")
+        let project = TodoProject(title: "Release", tagID: tag.id)
+        let item = TodoItem(title: "Write notes", projectID: project.id, tagID: tag.id)
+        let block = DaySchedule(startDay: LocalDay(year: 2026, month: 12, day: 1), startMinute: 540,
+                                durationMinutes: 60, content: .todo(item.id))
+        var settings = AppSettings()
+        settings.defaultScheduleMinutes = 45
+        let saved = TodoSnapshot(items: [item], projects: [project], tags: [tag], settings: settings, schedules: [block])
+        // 0.9.3's on-disk format can be imported directly.
+        try JSONEncoder().encode(saved).write(to: file)
+        let store = TodoStore(fileURL: file)
+        let exported = directory.appendingPathComponent("exported.json")
+        try await store.exportBackup(to: exported)
+        let imported = try TodoPersistence.readManualBackup(from: exported)
+        XCTAssertEqual(imported, saved)
+
+        let undo = UndoManager()
+        store.undoManager = undo
+        let another = TodoItem(title: "Unsaved edit")
+        XCTAssertTrue(store.upsert(another))
+        let beforeRestore = store.currentSnapshot()
+        try await store.restoreBackup(imported)
+        let backups = directory.appendingPathComponent("Backups")
+        let previousFile = try XCTUnwrap(FileManager.default.contentsOfDirectory(
+            at: backups, includingPropertiesForKeys: nil
+        ).first(where: { $0.pathExtension == "json" }))
+        XCTAssertEqual(try TodoPersistence.readManualBackup(from: previousFile), beforeRestore)
+        XCTAssertEqual(store.currentSnapshot(), saved)
+        XCTAssertEqual(TodoStore(fileURL: file).currentSnapshot(), saved)
+        XCTAssertFalse(undo.canUndo)
+    }
+
+    @MainActor
+    func testManualRestoreFromReadOnlyKeepsUnreadableOriginal() async throws {
+        let file = try file()
+        let directory = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let unreadable = Data("Corrupt data".utf8)
+        try unreadable.write(to: file)
+        let store = TodoStore(fileURL: file)
+        XCTAssertTrue(store.isReadOnly)
+        XCTAssertFalse(store.canExportBackup)
+        let imported = TodoSnapshot(items: [TodoItem(title: "Recovered")], projects: [], tags: [], settings: AppSettings())
+        try await store.restoreBackup(imported)
+        XCTAssertFalse(store.isReadOnly)
+        XCTAssertNil(store.persistenceIssue)
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot, imported)
+        let archived = try XCTUnwrap(FileManager.default.contentsOfDirectory(
+            at: directory.appendingPathComponent("Corrupt"), includingPropertiesForKeys: nil
+        ).first)
+        XCTAssertEqual(try Data(contentsOf: archived), unreadable)
+    }
+
+    @MainActor
+    func testManualRestoreAbortsWhenPreRestoreBackupCannotBeWritten() async throws {
+        let file = try file()
+        let directory = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = TodoSnapshot(items: [TodoItem(title: "Keep")], projects: [], tags: [], settings: AppSettings())
+        let bytes = try JSONEncoder().encode(original)
+        try bytes.write(to: file)
+        try Data().write(to: directory.appendingPathComponent("Backups"))
+        let store = TodoStore(fileURL: file)
+        do {
+            try await store.restoreBackup(TodoSnapshot(items: [], projects: [], tags: [], settings: AppSettings()))
+            XCTFail("Restore succeeded without creating the pre-restore backup")
+        } catch {
+            XCTAssertFalse(store.isRestoringBackup)
+            XCTAssertEqual(store.currentSnapshot(), original)
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+        }
+    }
+
+    func testManualBackupRejectsCorruptIncompleteAndFutureFiles() throws {
+        let file = try file()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        for invalid in ["not JSON", "{}", #"{"version":4,"items":[]}"#, #"{"version":5,"items":[]}"#] {
+            try Data(invalid.utf8).write(to: file)
+            XCTAssertThrowsError(try TodoPersistence.readManualBackup(from: file), invalid)
+        }
+        try Data(#"{"items":[]}"#.utf8).write(to: file)
+        XCTAssertEqual(try TodoPersistence.readManualBackup(from: file).version, 1)
+    }
+
     func testUnchangedSaveDoesNotRewriteFileOrCreateBackup() async throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
