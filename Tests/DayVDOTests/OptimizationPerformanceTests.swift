@@ -23,14 +23,14 @@ final class OptimizationPerformanceTests: XCTestCase {
                 DaySchedule(startDay: item.startDay!, startMinute: 480 + index % 600,
                     durationMinutes: 45, content: .todo(item.id))
             }
-            let encoder = JSONEncoder()
-            let data: [String: Any] = ["version": 4,
-                "items": try JSONSerialization.jsonObject(with: encoder.encode(items)),
-                "projects": try JSONSerialization.jsonObject(with: encoder.encode([project])),
-                "schedules": try JSONSerialization.jsonObject(with: encoder.encode(schedules))]
+            let snapshot = TodoSnapshot(items: items, projects: [project], tags: [], settings: AppSettings(),
+                                        schedules: schedules)
             let file = directory.appendingPathComponent("todos.json")
-            try JSONSerialization.data(withJSONObject: data).write(to: file)
+            try JSONEncoder().encode(snapshot).write(to: file)
             let store = TodoStore(fileURL: file)
+            XCTAssertTrue(store.canModify)
+            XCTAssertEqual(store.items.count, items.count)
+            XCTAssertEqual(store.schedules.count, schedules.count)
             let key = CalendarWindowSnapshot.Key(revision: 1, firstDay: day.adding(days: -21),
                 lastDay: day.adding(days: 188), timeZoneIdentifier: "America/Los_Angeles", firstWeekday: 2,
                 visibility: .init(showCompleted: true))

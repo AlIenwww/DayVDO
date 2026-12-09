@@ -35,6 +35,10 @@ final class AppAppearanceWindowTests: XCTestCase {
             XCTAssertFalse(store.isInitialLoading)
             XCTAssertEqual(store.items.map(\.title), ["Saved task"])
             XCTAssertEqual(store.settings.appearance, mode)
+            // This legacy fixture schedules a migration. Finish it before reusing the file for the next mode.
+            let saved = await store.flushPersistence()
+            XCTAssertTrue(saved)
+            XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.settings.appearance, mode)
             window.contentView = nil; window.close()
             delegate.store = nil
         }

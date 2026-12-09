@@ -437,7 +437,9 @@
 "从备份恢复…" = "Restaurar desde una copia…";
 "替换当前数据？" = "¿Reemplazar los datos actuales?";
 "恢复备份" = "Restaurar copia";
-"备份包含 %lld 项待办、%lld 个项目、%lld 个标签和 %lld 个时间块。恢复前会备份当前可读数据。" = "Esta copia contiene %lld tareas, %lld proyectos, %lld etiquetas y %lld bloques de tiempo. DayVDO guardará una copia de los datos actuales que pueda leer antes de restaurarla.";
+"将恢复 %lld 项待办、%lld 个项目、%lld 个标签和 %lld 个时间块。恢复前会备份当前可读数据。" = "DayVDO restaurará las tareas (%lld), los proyectos (%lld), las etiquetas (%lld) y los bloques de tiempo (%lld). Antes guardará una copia de los datos actuales que pueda leer.";
+"将跳过 %lld 个找不到关联待办的时间块。" = "Se omitirán los bloques de tiempo cuya tarea vinculada no exista (%lld).";
+"将移除 %lld 处失效的项目或标签关联。" = "Se eliminarán los enlaces a proyectos o etiquetas que ya no existan (%lld).";
 "备份与恢复" = "Copias de seguridad";
 "好" = "Aceptar";
 "备份已导出。" = "Se ha exportado la copia.";

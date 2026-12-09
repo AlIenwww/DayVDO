@@ -77,22 +77,7 @@ actor TodoPersistence {
     }
 
     nonisolated static func readManualBackup(from url: URL) throws -> TodoSnapshot {
-        let data = try Data(contentsOf: url)
-        // The regular decoder allows fields absent from older files. A selected
-        // backup must still identify itself as data, so {} cannot erase a plan.
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["items"] is [Any] else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let snapshot = try JSONDecoder().decode(TodoSnapshot.self, from: data)
-        guard snapshot.version > 0 else { throw CocoaError(.fileReadCorruptFile) }
-        if snapshot.version == TodoSnapshot.currentVersion {
-            guard object["projects"] is [Any], object["tags"] is [Any],
-                  object["schedules"] is [Any], object["settings"] is [String: Any] else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-        }
-        return snapshot
+        try JSONDecoder().decode(TodoSnapshot.self, from: Data(contentsOf: url))
     }
 
     func exportBackup(_ snapshot: TodoSnapshot, to destination: URL) throws {

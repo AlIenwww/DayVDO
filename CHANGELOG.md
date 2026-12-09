@@ -4,6 +4,16 @@
 
 ## English
 
+### v1.0.1 — Backup recovery and to-do fixes
+
+**Fixed**
+
+- Fixed an issue where DayVDO could open an incomplete data file as an empty, editable list. DayVDO now opens in read-only mode and skips incomplete backups when looking for the latest usable copy.
+- Fixed the time block count in the restore dialog. Before you confirm, DayVDO now lists how many blocks it can restore, how many it will skip because their to-dos are missing, and how many links to missing projects or tags it will remove.
+- Fixed **All To-Dos** appearing empty after a restore when a selected project or tag was missing from the backup. Other filters stay in place.
+- Fixed tutorial practice resetting which projects were expanded in **All To-Dos**.
+- Fixed an issue where clicking **Save** left the to-do editor open if you only added spaces at the beginning or end of the title.
+
 ### v1.0.0 — In-app updates, backups, and calendar refinements
 
 **Added**
@@ -323,6 +333,16 @@
 - Added locally stored to-dos with notes, due dates, priorities, and completion status.
 
 ## 简体中文
+
+### v1.0.1 — 备份恢复与待办修复
+
+**修复**
+
+- 修复主数据文件不完整时，DayVDO 可能显示空列表并允许继续编辑的问题。现在会进入只读模式，查找最近可用的备份时也会跳过不完整的备份。
+- 修复备份恢复窗口显示的时间块数量与实际恢复数量不一致的问题。确认前还会提示将跳过多少个找不到关联待办的时间块，以及将移除多少处失效的项目或标签关联。
+- 修复从备份恢复后「总待办」可能显示为空的问题。如果备份中没有之前选中的项目或标签，会自动取消对应的筛选，保留其他筛选条件。
+- 修复进入教程练习后，「总待办」中原本展开的项目可能被收起的问题。
+- 修复编辑待办时，只在标题开头或结尾加了空格，点击「保存」后弹窗不关闭的问题。
 
 ### v1.0.0 — 应用内更新、备份与日历改进
 

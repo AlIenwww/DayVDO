@@ -6,6 +6,42 @@ import XCTest
 
 @MainActor
 final class Settings090WindowTests: XCTestCase {
+    func testRestoreWhileInSettingsCleansOnlyMissingProjectAndTagFilters() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DayVDO-Restore-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TodoStore(fileURL: directory.appendingPathComponent("todos.json"))
+        let navigation = AppNavigation(store: store)
+        navigation.settingsCategory = .data
+        let retained = TodoProject(title: "Retained")
+        let removed = TodoProject(title: "Removed")
+        let tag = TaskTag(name: "Removed")
+        store.upsertProject(retained)
+        store.upsertProject(removed)
+        store.upsertTag(tag)
+        let browsing = WorkspaceBrowsingState()
+        browsing.allTodosFilter.projectIDs = [retained.id, removed.id]
+        browsing.allTodosFilter.tagIDs = [tag.id]
+        browsing.allTodosFilter.statuses = [.inProgress]
+        browsing.calendarFilter.tagIDs = [tag.id]
+        browsing.calendarFilter.date = .today
+        let host = NSHostingView(rootView: ContentView(initialDestination: .settings, browsingState: browsing)
+            .environmentObject(store).environmentObject(navigation))
+        let window = makeWindow(host)
+        defer { window.contentView = nil; window.close() }
+        try await settle(host)
+        XCTAssertEqual(browsing.allTodosFilter.tagIDs, [tag.id])
+        let item = TodoItem(title: "Visible", status: .inProgress, projectID: retained.id)
+        try await store.restoreBackup(TodoSnapshot(items: [item], projects: [retained], tags: [], settings: AppSettings()))
+        try await settle(host)
+        XCTAssertEqual(browsing.allTodosFilter.projectIDs, [retained.id])
+        XCTAssertTrue(browsing.allTodosFilter.tagIDs.isEmpty)
+        XCTAssertEqual(browsing.allTodosFilter.statuses, [.inProgress])
+        XCTAssertTrue(browsing.allTodosFilter.includes(item, showCompletedPreference: true))
+        XCTAssertTrue(browsing.calendarFilter.tagIDs.isEmpty)
+        XCTAssertEqual(browsing.calendarFilter.date, .today)
+    }
+
     func testSettingsResizeAndLocalizeWithoutHorizontalScrolling() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DayVDO-Settings-\(UUID())")

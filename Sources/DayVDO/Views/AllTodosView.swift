@@ -217,14 +217,8 @@ struct AllTodosView: View {
             await Task.yield()
             isSearchPresented = true
         }
-        .onChange(of: store.projects) { _, projects in
-            sanitizeFilter(projectIDs: Set(projects.map(\.id)), tagIDs: Set(store.tags.map(\.id)))
-            synchronizeProjectExpansion(animated: true)
-        }
+        .onChange(of: store.projects) { _, _ in synchronizeProjectExpansion(animated: true) }
         .onChange(of: store.items) { _, _ in synchronizeProjectExpansion(animated: true) }
-        .onChange(of: store.tags) { _, tags in
-            sanitizeFilter(projectIDs: Set(store.projects.map(\.id)), tagIDs: Set(tags.map(\.id)))
-        }
         .confirmationDialog(
             L10n.format("删除项目“%@”？", projectPendingDeletion?.title ?? ""),
             isPresented: Binding(
@@ -588,12 +582,6 @@ struct AllTodosView: View {
 
     private var hasActiveFiltering: Bool {
         !query.isEmpty || filter.isActive
-    }
-
-    private func sanitizeFilter(projectIDs: Set<UUID>, tagIDs: Set<UUID>) {
-        var sanitized = filter
-        sanitized.sanitize(projectIDs: projectIDs, tagIDs: tagIDs)
-        if sanitized != filter { filter = sanitized }
     }
 
     private func synchronizeProjectExpansion(animated: Bool) {

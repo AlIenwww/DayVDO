@@ -114,15 +114,21 @@ final class ProjectExpansionState: ObservableObject {
 
     private var knownIDs: Set<UUID>
     private var completedIDs: Set<UUID>
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
     private let expandedKey = "DayVDO.expandedProjectIDs"
     private let knownKey = "DayVDO.knownProjectIDs"
     private let completedKey = "DayVDO.completedProjectIDs"
     private let behaviorVersionKey = "DayVDO.projectExpansionBehaviorVersion"
     private let currentBehaviorVersion = 1
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
+        guard let defaults else {
+            expandedIDs = []
+            knownIDs = []
+            completedIDs = []
+            return
+        }
         expandedIDs = Set(
             (defaults.stringArray(forKey: expandedKey) ?? []).compactMap(UUID.init(uuidString:))
         )
@@ -170,6 +176,7 @@ final class ProjectExpansionState: ObservableObject {
     }
 
     private func persist() {
+        guard let defaults else { return }
         defaults.set(expandedIDs.map(\.uuidString).sorted(), forKey: expandedKey)
         defaults.set(knownIDs.map(\.uuidString).sorted(), forKey: knownKey)
         defaults.set(completedIDs.map(\.uuidString).sorted(), forKey: completedKey)

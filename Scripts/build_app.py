@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 APP_ICON = ROOT / 'Design' / 'AppIcon' / 'DayVDO.icon'
 LANGUAGES = ('zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'es', 'fr', 'de')
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 DISTRIBUTION_ID = 'com.wuyuchen.DayVDO'
 UPDATE_FEED = 'https://github.com/AlIenwww/DayVDO/releases/latest/download/appcast.xml'
 

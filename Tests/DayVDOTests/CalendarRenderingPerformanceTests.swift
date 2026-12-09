@@ -29,12 +29,13 @@ final class CalendarRenderingPerformanceTests: XCTestCase {
             return DaySchedule(startDay: day, startMinute: 480 + index % 600,
                                durationMinutes: 45, content: .todo(item.id))
         }
-        let data: [String: Any] = ["version": 4,
-            "items": try items.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) },
-            "schedules": try schedules.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }]
+        let snapshot = TodoSnapshot(items: items, projects: [], tags: [], settings: AppSettings(), schedules: schedules)
         let file = directory.appendingPathComponent("todos.json")
-        try JSONSerialization.data(withJSONObject: data).write(to: file)
+        try JSONEncoder().encode(snapshot).write(to: file)
         let store = TodoStore(fileURL: file)
+        XCTAssertTrue(store.canModify)
+        XCTAssertEqual(store.items.count, items.count)
+        XCTAssertEqual(store.schedules.count, schedules.count)
         let cache = CalendarWindowCache()
         let calendar = AppCalendar.make(locale: L10n.locale, startsOnMonday: true)
         let key = CalendarWindowSnapshot.Key(revision: store.dateContentRevision,

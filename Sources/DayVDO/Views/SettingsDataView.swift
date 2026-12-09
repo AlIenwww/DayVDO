@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 struct SettingsDataView: View {
     @EnvironmentObject private var store: TodoStore
-    @State private var backup: TodoSnapshot?
+    @State private var backup: ResolvedTodoSnapshot?
     @State private var isConfirmingRestore = false
     @State private var isWorking = false
     @State private var notice: String?
@@ -26,9 +26,7 @@ struct SettingsDataView: View {
             Button(L10n.string("取消"), role: .cancel) { self.backup = nil }
             Button(L10n.string("恢复备份"), role: .destructive) { restore(backup) }
         } message: { backup in
-            Text(L10n.format("备份包含 %lld 项待办、%lld 个项目、%lld 个标签和 %lld 个时间块。恢复前会备份当前可读数据。",
-                             Int64(backup.items.count), Int64(backup.projects.count),
-                             Int64(backup.tags.count), Int64(backup.schedules.count)))
+            Text(Self.restoreMessage(for: backup))
         }
         .alert(L10n.string("备份与恢复"), isPresented: Binding(
             get: { notice != nil }, set: { if !$0 { notice = nil } }
@@ -38,6 +36,20 @@ struct SettingsDataView: View {
             Text(notice ?? "")
         }
         .allowAppTerminationDuringDialog()
+    }
+
+    static func restoreMessage(for backup: ResolvedTodoSnapshot) -> String {
+        let snapshot = backup.snapshot
+        var lines = [L10n.format("将恢复 %lld 项待办、%lld 个项目、%lld 个标签和 %lld 个时间块。恢复前会备份当前可读数据。",
+                                 Int64(snapshot.items.count), Int64(snapshot.projects.count),
+                                 Int64(snapshot.tags.count), Int64(snapshot.schedules.count))]
+        if backup.skippedSchedules > 0 {
+            lines.append(L10n.format("将跳过 %lld 个找不到关联待办的时间块。", Int64(backup.skippedSchedules)))
+        }
+        if backup.clearedLinks > 0 {
+            lines.append(L10n.format("将移除 %lld 处失效的项目或标签关联。", Int64(backup.clearedLinks)))
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func exportBackup() {
@@ -70,7 +82,7 @@ struct SettingsDataView: View {
                 defer { isWorking = false }
                 do {
                     backup = try await Task.detached(priority: .userInitiated) {
-                        try TodoPersistence.readManualBackup(from: url)
+                        try ResolvedTodoSnapshot(TodoPersistence.readManualBackup(from: url))
                     }.value
                     isConfirmingRestore = true
                 } catch {
@@ -91,7 +103,7 @@ struct SettingsDataView: View {
         }
     }
 
-    private func restore(_ backup: TodoSnapshot) {
+    private func restore(_ backup: ResolvedTodoSnapshot) {
         self.backup = nil
         Task {
             isWorking = true

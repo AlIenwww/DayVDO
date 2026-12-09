@@ -171,6 +171,16 @@ final class OnboardingTests: XCTestCase {
         XCTAssertNil(finished.practice)
     }
 
+    func testPracticeProjectExpansionIsLocalToEachSession() {
+        let projectID = UUID()
+        let first = WorkspaceBrowsingState(isPractice: true)
+        first.projectExpansionState.setExpanded(true, for: projectID)
+        let second = WorkspaceBrowsingState(isPractice: true)
+        XCTAssertFalse(second.projectExpansionState.isExpanded(projectID))
+        second.projectExpansionState.synchronize(projectIDs: [], completedIDs: [])
+        XCTAssertTrue(first.projectExpansionState.isExpanded(projectID))
+    }
+
     func testPracticeUndoAndRestartAreIsolated() throws {
         let formal = store()
         let undo = UndoManager(); undo.groupsByEvent = false

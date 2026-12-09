@@ -36,18 +36,30 @@ struct TodoSnapshot: Codable, Sendable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        guard version <= Self.currentVersion else {
+        version = container.contains(.version) ? try container.decode(Int.self, forKey: .version) : 1
+        guard (1...Self.currentVersion).contains(version) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .version,
                 in: container,
                 debugDescription: "Unsupported DayVDO data version \(version)"
             )
         }
-        items = try container.decodeIfPresent([TodoItem].self, forKey: .items) ?? []
-        projects = try container.decodeIfPresent([TodoProject].self, forKey: .projects) ?? []
-        tags = try container.decodeIfPresent([TaskTag].self, forKey: .tags) ?? []
-        schedules = try container.decodeIfPresent([DaySchedule].self, forKey: .schedules) ?? []
+        // Every format stores items. Older formats can omit fields added in later versions.
+        items = try container.decode([TodoItem].self, forKey: .items)
+        if version == 1 {
+            projects = try container.decodeIfPresent([TodoProject].self, forKey: .projects) ?? []
+            tags = try container.decodeIfPresent([TaskTag].self, forKey: .tags) ?? []
+            settings = try container.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        } else {
+            projects = try container.decode([TodoProject].self, forKey: .projects)
+            tags = try container.decode([TaskTag].self, forKey: .tags)
+            settings = try container.decode(AppSettings.self, forKey: .settings)
+        }
+        if version < 3 {
+            schedules = try container.decodeIfPresent([DaySchedule].self, forKey: .schedules) ?? []
+        } else {
+            schedules = try container.decode([DaySchedule].self, forKey: .schedules)
+        }
         guard schedules.allSatisfy(\.isValid),
               items.allSatisfy(\.hasValidDateRange),
               Set(schedules.map(\.id)).count == schedules.count,
@@ -56,7 +68,46 @@ struct TodoSnapshot: Codable, Sendable, Equatable {
               Set(tags.map(\.id)).count == tags.count else {
             throw DecodingError.dataCorruptedError(forKey: .schedules, in: container, debugDescription: "Invalid schedule or duplicate identifier")
         }
-        settings = try container.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+    }
+}
+
+/// Resolve links once so the restore preview, the file and the store agree.
+struct ResolvedTodoSnapshot: Sendable {
+    let snapshot: TodoSnapshot
+    let skippedSchedules: Int
+    let clearedLinks: Int
+
+    init(_ source: TodoSnapshot) {
+        var result = source
+        result.version = TodoSnapshot.currentVersion
+        let tagIDs = Set(source.tags.map(\.id))
+        let projectIDs = Set(source.projects.map(\.id))
+        let itemIDs = Set(source.items.map(\.id))
+        var links = 0
+        for (index, project) in source.projects.enumerated() {
+            if let id = project.tagID, !tagIDs.contains(id) {
+                result.projects[index].tagID = nil
+                links += 1
+            }
+        }
+        for (index, item) in source.items.enumerated() {
+            if let id = item.projectID, !projectIDs.contains(id) {
+                result.items[index].projectID = nil
+                result.items[index].projectSortOrder = nil
+                links += 1
+            }
+            if let id = item.tagID, !tagIDs.contains(id) {
+                result.items[index].tagID = nil
+                links += 1
+            }
+        }
+        result.schedules.removeAll { schedule in
+            guard let id = schedule.todoID else { return false }
+            return !itemIDs.contains(id)
+        }
+        snapshot = result
+        skippedSchedules = source.schedules.count - result.schedules.count
+        clearedLinks = links
     }
 }
 

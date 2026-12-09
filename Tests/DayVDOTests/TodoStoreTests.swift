@@ -14,13 +14,9 @@ final class TodoStoreTests: XCTestCase {
                                     durationMinutes: 60, content: .independent(title: "Overnight", notes: ""))
         var settings = AppSettings()
         settings.appearance = .dark
-        let snapshot: [String: Any] = [
-            "version": 4,
-            "items": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))],
-            "schedules": try [schedule, overnight].map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) },
-            "settings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings))
-        ]
-        let data = try JSONSerialization.data(withJSONObject: snapshot)
+        let snapshot = TodoSnapshot(items: [item], projects: [], tags: [], settings: settings,
+                                    schedules: [schedule, overnight])
+        let data = try JSONEncoder().encode(snapshot)
         try data.write(to: file)
 
         let store = TodoStore(fileURL: file, loadsAsynchronously: false)

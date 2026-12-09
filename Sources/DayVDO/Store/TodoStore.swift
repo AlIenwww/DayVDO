@@ -97,7 +97,7 @@ final class TodoStore: ObservableObject {
         persistsToDisk = false
         fileURL = URL(fileURLWithPath: "/dev/null")
         persistenceWriter = TodoPersistence(fileURL: fileURL)
-        applyLoadedSnapshot(practiceSnapshot)
+        applyLoadedSnapshot(ResolvedTodoSnapshot(practiceSnapshot).snapshot)
     }
 
     private let persistenceWriter: TodoPersistence
@@ -629,6 +629,10 @@ final class TodoStore: ObservableObject {
     }
 
     func restoreBackup(_ snapshot: TodoSnapshot) async throws {
+        try await restoreBackup(ResolvedTodoSnapshot(snapshot))
+    }
+
+    func restoreBackup(_ backup: ResolvedTodoSnapshot) async throws {
         guard canUseManualBackup else { throw CocoaError(.fileWriteUnknown) }
         let previous = canExportBackup ? currentSnapshot() : nil
         isRestoringBackup = true
@@ -640,9 +644,9 @@ final class TodoStore: ObservableObject {
             if hasUnsavedChanges { scheduleSave() }
         }
 
-        try await persistenceWriter.restoreManualBackup(snapshot, preserving: previous,
+        try await persistenceWriter.restoreManualBackup(backup.snapshot, preserving: previous,
             preserveOriginalFile: isReadOnly, generation: saveGeneration)
-        applyLoadedSnapshot(snapshot)
+        applyLoadedSnapshot(backup.snapshot)
         undoManager?.removeAllActions(withTarget: self)
         recoverySnapshot = nil
         isReadOnly = false
@@ -773,9 +777,9 @@ final class TodoStore: ObservableObject {
 
         if let snapshot = result.snapshot {
             needsDateMigration = snapshot.version < TodoSnapshot.currentVersion
-            applyLoadedSnapshot(snapshot)
+            applyLoadedSnapshot(ResolvedTodoSnapshot(snapshot).snapshot)
         } else if result.failedPrimary {
-            recoverySnapshot = result.recoverySnapshot
+            recoverySnapshot = result.recoverySnapshot.map { ResolvedTodoSnapshot($0).snapshot }
             if let recoverySnapshot {
                 applyLoadedSnapshot(recoverySnapshot)
             }
@@ -796,30 +800,9 @@ final class TodoStore: ObservableObject {
             if !wasLoading { rebuildIndexes() }
         }
         tags = snapshot.tags
-        let validTagIDs = Set(tags.map(\.id))
-        projects = snapshot.projects.map { project in
-            guard let tagID = project.tagID, !validTagIDs.contains(tagID) else { return project }
-            var copy = project
-            copy.tagID = nil
-            return copy
-        }
-        let validProjectIDs = Set(projects.map(\.id))
-        items = snapshot.items.map { item in
-            var copy = item
-            if let projectID = copy.projectID, !validProjectIDs.contains(projectID) {
-                copy.projectID = nil
-                copy.projectSortOrder = nil
-            }
-            if let tagID = copy.tagID, !validTagIDs.contains(tagID) {
-                copy.tagID = nil
-            }
-            return copy
-        }
-        let validItemIDs = Set(items.lazy.map(\.id))
-        schedules = snapshot.schedules.filter { schedule in
-            guard let id = schedule.todoID else { return true }
-            return validItemIDs.contains(id)
-        }
+        projects = snapshot.projects
+        items = snapshot.items
+        schedules = snapshot.schedules
         settings = preservingSettings ? currentSettings : snapshot.settings
     }
 
@@ -894,7 +877,7 @@ final class TodoStore: ObservableObject {
         guard !isRestoringBackup else { return }
         let inverse = currentSnapshot()
         isApplyingUndo = true
-        applyLoadedSnapshot(snapshot, preservingSettings: true)
+        applyLoadedSnapshot(ResolvedTodoSnapshot(snapshot).snapshot, preservingSettings: true)
         isApplyingUndo = false
 
         if let undoManager {

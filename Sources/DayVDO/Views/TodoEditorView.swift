@@ -221,13 +221,14 @@ struct TodoEditorView: View {
     }
 
     private func save() {
-        let candidate = dateInput.applying(to: draft)
-        guard dateInput.isValid, candidate.hasValidDateRange else { return }
+        var candidate = dateInput.applying(to: draft)
+        candidate.title = candidate.normalizedTitle
+        guard !candidate.title.isEmpty, dateInput.isValid, candidate.hasValidDateRange else { return }
         if let request = store.dateChangeConfirmation(for: candidate) {
             dateChange = request
             return
         }
-        if onSave(candidate) || (store.canModify && store.items.contains(candidate)) {
+        if onSave(candidate) || (store.canModify && store.item(withID: candidate.id) == candidate) {
             dismiss()
         }
     }

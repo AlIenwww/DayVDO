@@ -97,6 +97,98 @@ final class TodoPersistenceTests: XCTestCase {
         XCTAssertEqual(try TodoPersistence.readManualBackup(from: file).version, 1)
     }
 
+    func testRequiredFieldsFollowTheSavedFormat() throws {
+        let file = try file()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let complete = TodoSnapshot(items: [], projects: [], tags: [], settings: AppSettings())
+        let data = try JSONEncoder().encode(complete)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for version in 1...TodoSnapshot.currentVersion {
+            object["version"] = version
+            var required = ["items"]
+            if version >= 2 { required += ["projects", "tags", "settings"] }
+            if version >= 3 { required.append("schedules") }
+            for key in required {
+                var invalid = object
+                invalid.removeValue(forKey: key)
+                try JSONSerialization.data(withJSONObject: invalid).write(to: file)
+                XCTAssertThrowsError(try TodoPersistence.readManualBackup(from: file), "v\(version) missing \(key)")
+                XCTAssertTrue(TodoPersistence.load(from: file).failedPrimary)
+            }
+        }
+        for invalid in [#"{"version":0,"items":[]}"#, #"{"version":null,"items":[]}"#, #"{"items":null}"#] {
+            try Data(invalid.utf8).write(to: file)
+            XCTAssertTrue(TodoPersistence.load(from: file).failedPrimary, invalid)
+        }
+    }
+
+    @MainActor
+    func testMissingItemsKeepsLastGoodBackupReadOnlyUntilExplicitRecovery() async throws {
+        let file = try file()
+        let directory = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let automatic = directory.appendingPathComponent("Backups/Automatic")
+        try FileManager.default.createDirectory(at: automatic, withIntermediateDirectories: true)
+        let good = automatic.appendingPathComponent("todos-100-\(UUID()).json")
+        let broken = automatic.appendingPathComponent("todos-200-\(UUID()).json")
+        let original = TodoSnapshot(items: [TodoItem(title: "Keep")], projects: [], tags: [], settings: AppSettings())
+        let saved = try JSONEncoder().encode(original)
+        try saved.write(to: good)
+        try FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: good.path)
+        let incomplete = Data(#"{"version":4,"projects":[],"tags":[],"schedules":[],"settings":{}}"#.utf8)
+        try incomplete.write(to: broken)
+        try incomplete.write(to: file)
+
+        let store = TodoStore(fileURL: file)
+        XCTAssertTrue(store.isReadOnly)
+        XCTAssertEqual(store.currentSnapshot(), original)
+        for _ in 0..<6 {
+            XCTAssertFalse(store.upsert(TodoItem(title: "Blocked")))
+            _ = await store.flushPersistence()
+        }
+        XCTAssertEqual(try Data(contentsOf: good), saved)
+        XCTAssertEqual(try Data(contentsOf: file), incomplete)
+        await store.restoreLatestBackupNow()
+        XCTAssertTrue(store.canModify)
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot, original)
+    }
+
+    @MainActor
+    func testRestorePreviewMatchesDiskAndReloadWithMissingLinks() async throws {
+        let file = try file()
+        let directory = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TodoStore(fileURL: file)
+        defer { L10n.configure(language: .system) }
+        L10n.configure(language: .simplifiedChinese)
+        let item = TodoItem(title: "Keep", projectID: UUID(), projectSortOrder: 2, tagID: UUID())
+        let project = TodoProject(title: "Project", tagID: UUID())
+        let linked = DaySchedule(startDay: LocalDay(.now), startMinute: 540, durationMinutes: 60, content: .todo(item.id))
+        let independent = DaySchedule(startDay: LocalDay(.now), startMinute: 655, durationMinutes: 20,
+                                      content: .independent(title: "Break", notes: ""))
+        let orphan = DaySchedule(startDay: LocalDay(.now), startMinute: 900, durationMinutes: 15, content: .todo(UUID()))
+        let source = TodoSnapshot(items: [item], projects: [project], tags: [], settings: AppSettings(),
+                                  schedules: [linked, orphan, independent])
+        let manual = directory.appendingPathComponent("manual.json")
+        let data = try JSONEncoder().encode(source)
+        try data.write(to: manual)
+        let preview = try ResolvedTodoSnapshot(TodoPersistence.readManualBackup(from: manual))
+        XCTAssertEqual(preview.skippedSchedules, 1)
+        XCTAssertEqual(preview.clearedLinks, 3)
+        XCTAssertEqual(preview.snapshot.schedules, [linked, independent])
+        XCTAssertNil(preview.snapshot.items.first?.projectSortOrder)
+        let message = SettingsDataView.restoreMessage(for: preview)
+        XCTAssertTrue(message.contains("2 个时间块"))
+        XCTAssertTrue(message.contains("跳过 1 个"))
+        XCTAssertTrue(message.contains("移除 3 处"))
+
+        try await store.restoreBackup(preview)
+        XCTAssertEqual(store.currentSnapshot(), preview.snapshot)
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot, preview.snapshot)
+        XCTAssertEqual(TodoStore(fileURL: file).currentSnapshot(), preview.snapshot)
+        XCTAssertEqual(try Data(contentsOf: manual), data)
+    }
+
     func testUnchangedSaveDoesNotRewriteFileOrCreateBackup() async throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }

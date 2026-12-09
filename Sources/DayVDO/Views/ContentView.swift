@@ -43,7 +43,18 @@ final class WorkspaceBrowsingState {
     var calendarSelectedDate = Date.now
     var calendarCurrentMonth = Date.now
     var calendarInspectorPresented = false
-    let projectExpansionState = ProjectExpansionState()
+    let projectExpansionState: ProjectExpansionState
+
+    init(isPractice: Bool = false) {
+        projectExpansionState = ProjectExpansionState(defaults: isPractice ? nil : .standard)
+    }
+
+    func sanitizeFilters(projects: [TodoProject], tags: [TaskTag]) {
+        let projectIDs = Set(projects.map(\.id))
+        let tagIDs = Set(tags.map(\.id))
+        allTodosFilter.sanitize(projectIDs: projectIDs, tagIDs: tagIDs)
+        calendarFilter.sanitize(projectIDs: projectIDs, tagIDs: tagIDs)
+    }
 }
 
 struct ContentView: View {
@@ -55,7 +66,7 @@ struct ContentView: View {
 
     init(initialDestination: SidebarDestination = .today, commandsEnabled: Bool = true,
          practiceGuide: OnboardingSession? = nil, browsingState: WorkspaceBrowsingState? = nil) {
-        let initial = browsingState ?? WorkspaceBrowsingState()
+        let initial = browsingState ?? WorkspaceBrowsingState(isPractice: practiceGuide != nil)
         _browsing = State(initialValue: initial)
         self.commandsEnabled = commandsEnabled
         self.practiceGuide = practiceGuide
@@ -297,11 +308,12 @@ struct ContentView: View {
                 isRecoveryPromptPresented = true
             }
             refreshCalendarFilterDay()
-            sanitizeCalendarFilter()
+            sanitizeFilters()
         }
         .onReceive(AppClock.refreshes) { _ in refreshCalendarFilterDay() }
-        .onChange(of: store.projects) { _, _ in sanitizeCalendarFilter() }
-        .onChange(of: store.tags) { _, _ in sanitizeCalendarFilter() }
+        .onChange(of: store.projects) { _, _ in sanitizeFilters() }
+        .onChange(of: store.tags) { _, _ in sanitizeFilters() }
+        .onChange(of: store.isInitialLoading) { _, _ in sanitizeFilters() }
         .onChange(of: store.persistenceIssue) { _, issue in
             if case .recoveryRequired = issue {
                 isRecoveryPromptPresented = true
@@ -402,10 +414,9 @@ struct ContentView: View {
         if calendarToday != today { calendarToday = today }
     }
 
-    private func sanitizeCalendarFilter() {
-        var updated = browsing.calendarFilter
-        updated.sanitize(projectIDs: Set(store.projects.map(\.id)), tagIDs: Set(store.tags.map(\.id)))
-        if updated != browsing.calendarFilter { browsing.calendarFilter = updated }
+    private func sanitizeFilters() {
+        guard !store.isInitialLoading else { return }
+        browsing.sanitizeFilters(projects: store.projects, tags: store.tags)
     }
 
     private var calendarPrewarmTrigger: CalendarPrewarmTrigger {
