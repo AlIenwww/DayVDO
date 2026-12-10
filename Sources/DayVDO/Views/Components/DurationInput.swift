@@ -42,7 +42,8 @@ struct DurationInput: View {
         .textFieldStyle(.roundedBorder)
         .controlSize(.small)
         .onSubmit(submit)
-        .editorReturnSubmission(enabled: dismissPopover != nil, submit: submit)
+        // AppKit may send Return to the card's window while its duration popover is open.
+        .editorReturnSubmission(enabled: dismissPopover != nil, includesPresentingWindow: true, submit: submit)
         .onChange(of: focused) { _, value in
             if value == nil { commit() }
         }

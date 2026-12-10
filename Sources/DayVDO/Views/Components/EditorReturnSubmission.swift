@@ -5,10 +5,15 @@ import SwiftUI
 /// onSubmit. Commit the active field first, then submit the complete draft.
 private struct EditorReturnSubmission: NSViewRepresentable {
     var enabled: Bool
+    var includesPresentingWindow: Bool
     var submit: () -> Void
 
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
-    func updateNSView(_ view: MonitorView, context: Context) { view.submit = submit; view.enabled = enabled }
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.submit = submit
+        view.includesPresentingWindow = includesPresentingWindow
+        view.enabled = enabled
+    }
     static func dismantleNSView(_ view: MonitorView, coordinator: ()) { view.stop() }
 
     final class MonitorView: WindowKeyMonitorView {
@@ -27,8 +32,10 @@ private struct EditorReturnSubmission: NSViewRepresentable {
 }
 
 extension View {
-    func editorReturnSubmission(enabled: Bool = true, submit: @escaping () -> Void) -> some View {
-        background(EditorReturnSubmission(enabled: enabled, submit: submit))
+    func editorReturnSubmission(enabled: Bool = true, includesPresentingWindow: Bool = false,
+                               submit: @escaping () -> Void) -> some View {
+        background(EditorReturnSubmission(enabled: enabled, includesPresentingWindow: includesPresentingWindow,
+                                         submit: submit))
     }
 }
 

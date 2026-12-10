@@ -6,6 +6,7 @@ class WindowKeyMonitorView: NSView {
     var enabled = false {
         didSet { updateMonitoring() }
     }
+    var includesPresentingWindow = false
     private var monitor: Any?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -29,8 +30,9 @@ class WindowKeyMonitorView: NSView {
         guard enabled, window != nil else { stop(); return }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.enabled, let window = self.window,
-                  event.window === window, window.attachedSheet == nil else { return event }
+            guard let self, self.enabled, let window = self.window, let target = event.window,
+                  target === window || (self.includesPresentingWindow && window.isVisible && target === window.parent),
+                  target.attachedSheet == nil, window.attachedSheet == nil else { return event }
             return self.handleKeyDown(event, in: window) ? nil : event
         }
     }

@@ -69,13 +69,30 @@ final class PlanningDurationPopoverTests: XCTestCase {
         XCTAssertEqual(store.item(withID: item.id)?.estimatedMinutes, 45)
 
         let third = try await openPopover()
-        pressReturn(in: third)
+        // AppKit can deliver the key to the presenting window while the popover is visible.
+        pressReturn(in: window)
         try await settle()
         XCTAssertFalse(third.isVisible, "Return also dismisses an untouched estimate")
         XCTAssertNil(window.attachedSheet)
+
+        let fourth = try await openPopover()
+        let edited = try minutesEditor(in: fourth)
+        edited.selectAll(nil)
+        edited.insertText("50", replacementRange: edited.selectedRange())
+        pressReturn(in: window)
+        try await settle()
+        XCTAssertFalse(fourth.isVisible)
+        XCTAssertNil(window.attachedSheet, "Return delivered to the presenting window must only submit the estimate")
         let persisted = await store.flushPersistence()
         XCTAssertTrue(persisted)
-        XCTAssertEqual(TodoStore(fileURL: url).item(withID: item.id)?.estimatedMinutes, 45)
+        XCTAssertEqual(TodoStore(fileURL: url).item(withID: item.id)?.estimatedMinutes, 50)
+
+        // A fresh Return on the focused card still opens its scheduling sheet.
+        click(NSPoint(x: host.bounds.width - 160, y: host.bounds.height - 94), in: window)
+        try await settle()
+        pressReturn(in: window)
+        try await settle()
+        XCTAssertNotNil(window.attachedSheet)
     }
 
     private func textFields(in view: NSView) -> [NSTextField] {
