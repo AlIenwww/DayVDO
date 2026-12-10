@@ -393,9 +393,8 @@ private struct PlanningTodoRow: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(L10n.string("预计时长"))
                             .font(.headline)
-                        DurationInput(minutes: item.estimatedMinutes, unit: store.settings.estimatedDurationUnit) { minutes in
-                            updateDuration(minutes)
-                        }
+                        DurationInput(minutes: item.estimatedMinutes, unit: store.settings.estimatedDurationUnit,
+                                      dismissPopover: { isEditingDuration = false }, onCommit: updateDuration)
                     }
                     .padding(14)
                 }
@@ -525,8 +524,8 @@ private struct PlanningTodoRow: View {
     }
 
     private func updateDuration(_ minutes: Int?) {
-        guard store.canModify, minutes != item.estimatedMinutes else { return }
-        var updated = item
+        guard store.canModify, var updated = store.item(withID: snapshot.id),
+              minutes != updated.estimatedMinutes else { return }
         updated.estimatedMinutes = minutes
         _ = store.upsert(updated)
     }

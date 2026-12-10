@@ -6,6 +6,7 @@ struct DurationInput: View {
     var unit: EstimatedDurationUnit
     var updatesDraft = false
     var onValidityChange: (Bool) -> Void = { _ in }
+    var dismissPopover: (() -> Void)?
     var onCommit: (Int?) -> Void
     @State private var input = EstimatedDurationUnit.Input()
     @State private var invalid = false
@@ -40,11 +41,16 @@ struct DurationInput: View {
         }
         .textFieldStyle(.roundedBorder)
         .controlSize(.small)
-        .onSubmit { commit() }
+        .onSubmit(submit)
+        .editorReturnSubmission(enabled: dismissPopover != nil, submit: submit)
         .onChange(of: focused) { _, value in
             if value == nil { commit() }
         }
         .onAppear { reload(minutes) }
+        .onDisappear {
+            // A transient popover can disappear before the field loses focus.
+            if dismissPopover != nil { commit() }
+        }
         .onChange(of: unit) { _, _ in reload(minutes) }
         .onChange(of: minutes) { _, value in if focused == nil { reload(value) } }
         .overlay(alignment: .bottom) {
@@ -66,13 +72,23 @@ struct DurationInput: View {
 
     private func reload(_ minutes: Int?) {
         input = .init(minutes: minutes, unit: unit, locale: L10n.locale)
+        if dismissPopover != nil, unit == .mixed {
+            // Leave zero components as placeholders so deleting "30" from 0 h 30 min clears the estimate.
+            if input.hours == "0" { input.hours = "" }
+            if input.minutes == "0" { input.minutes = "" }
+        }
         hasUncommittedInput = false
         invalid = false
         onValidityChange(true)
     }
 
-    private func commit(normalize: Bool = true) {
-        guard hasUncommittedInput else { return }
+    private func submit() {
+        if commit() { dismissPopover?() }
+    }
+
+    @discardableResult
+    private func commit(normalize: Bool = true) -> Bool {
+        guard hasUncommittedInput else { return true }
         let value: Int?
         switch input.value(in: unit, locale: L10n.locale) {
         case .empty: value = nil
@@ -80,12 +96,13 @@ struct DurationInput: View {
         case .invalid:
             invalid = true
             onValidityChange(false)
-            return
+            return false
         }
         invalid = false
         onValidityChange(true)
         if value != minutes { onCommit(value) }
         if normalize { reload(value) }
+        return true
     }
 }
 
