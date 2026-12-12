@@ -5,6 +5,43 @@ import XCTest
 
 @MainActor
 final class CalendarRefreshWindowTests: XCTestCase {
+    func testMonthOverflowShowsContinuationOnTheNextFreeDay() async throws {
+        _ = NSApplication.shared
+        let week = LocalDay(year: 2026, month: 12, day: 7)
+        let first = week.adding(days: 3)
+        let last = first.adding(days: 1)
+        let task = TodoItem(title: "Long task", startDate: first.date(), dueDate: last.date())
+        let items = (1...5).map { TodoItem(title: "Task \($0)", dueDate: first.date()) } + [task]
+        let store = TodoStore(practiceSnapshot: .init(items: items, projects: [], tags: [], settings: .init()))
+        let key = CalendarWindowSnapshot.Key(revision: store.dateContentRevision, firstDay: week,
+            lastDay: week.adding(days: 6), timeZoneIdentifier: TimeZone.current.identifier,
+            firstWeekday: 2, visibility: .init(showCompleted: true))
+        let snapshot = CalendarWindowSnapshot.build(key: key, items: items, tags: [])
+        let probe = CalendarRefreshProbe()
+        let hosting = NSHostingView(rootView: CalendarDateWeekRow(
+            interaction: CalendarDateInteraction(), week: week, selected: first, month: first.month,
+            items: snapshot.items(inWeek: week), preparedLayout: snapshot.dateLayoutsByWeek[week],
+            select: { _ in }, showMore: { _ in }, edit: { _ in })
+            .environmentObject(store).environmentObject(CalendarTodoSelection())
+            .coordinateSpace(name: "calendarDateViewport")
+            .onPreferenceChange(CalendarDateHitRegions.self) { probe.record($0) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 112),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = nil; window.close() }
+        try await settle(hosting)
+        XCTAssertEqual(probe.current.count, 4)
+        XCTAssertEqual(probe.frames[task.id], CGRect(x: 566, y: 31, width: 128, height: 15))
+        XCTAssertEqual(probe.regions.filter { $0.target == .more(first) }.count, 1)
+        XCTAssertFalse(probe.regions.contains { $0.target == .more(last) })
+        XCTAssertTrue(probe.regions.contains { $0.target == .item(task.id, startsHere: false, endsHere: true) })
+        window.setContentSize(NSSize(width: 980, height: 180))
+        try await settle(hosting)
+        XCTAssertEqual(probe.frames[task.id]?.width, 268)
+        XCTAssertTrue(probe.regions.contains { $0.target == .item(task.id, startsHere: true, endsHere: true) })
+    }
+
     func testMonthEditsKeepUnrelatedTaskBarsVisible() async throws {
         try await checkRefresh(mode: .month)
     }
@@ -231,13 +268,15 @@ final class CalendarRefreshWindowTests: XCTestCase {
 
 @MainActor
 private final class CalendarRefreshProbe {
+    var regions: [CalendarDateHitRegion] = []
     var current: Set<UUID> = []
     var samples: [Set<UUID>] = []
     var frames: [UUID: CGRect] = [:]
     var frameSamples: [[UUID: CGRect]] = []
 
     func record(_ values: [LocalDay: [CalendarDateHitRegion]]) {
-        frames = Dictionary(values.values.flatMap { $0 }.compactMap { region -> (UUID, CGRect)? in
+        regions = values.values.flatMap { $0 }
+        frames = Dictionary(regions.compactMap { region -> (UUID, CGRect)? in
             if case let .item(id, _, _) = region.target { return (id, region.frame) }
             return nil
         }, uniquingKeysWith: { first, _ in first })

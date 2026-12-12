@@ -4,6 +4,38 @@ import XCTest
 @testable import DayVDO
 
 final class CalendarDateInputTests: XCTestCase {
+    func testOverflowKeepsContinuationTogetherWhenOneLaneFitsAcrossDays() throws {
+        let items = [(0, 0), (0, 0), (2, 2), (0, 3)].map { start, end in
+            CalendarWindowSnapshot.Item(id: UUID(), startDay: monday.adding(days: start),
+                dueDay: monday.adding(days: end), title: "Range", status: .notStarted,
+                hasProject: false, tagColor: nil)
+        }
+        let layout = CalendarDateLayout(segments: CalendarDatePolicy.segments(items, week: monday))
+        let result = layout.presentation(capacity: 2, draftID: nil)
+        XCTAssertEqual(result.hidden, [1, 0, 0, 0, 0, 0, 0])
+        let bar = try XCTUnwrap(result.visible.first { $0.id == items[3].id })
+        XCTAssertEqual(bar.firstColumn...bar.lastColumn, 1...3)
+        XCTAssertEqual(bar.lane, 1)
+    }
+
+    func testOnlyFullDaysCountHiddenPartsOfARange() {
+        let items = [(0, 0), (2, 2), (0, 5), (0, 6)].map { start, end in
+            CalendarWindowSnapshot.Item(id: UUID(), startDay: monday.adding(days: start),
+                dueDay: monday.adding(days: end), title: "Range", status: .notStarted,
+                hasProject: false, tagColor: nil)
+        }
+        let layout = CalendarDateLayout(segments: CalendarDatePolicy.segments(items, week: monday))
+        let result = layout.presentation(capacity: 1, draftID: nil)
+        XCTAssertEqual(result.hidden, [2, 1, 2, 1, 1, 1, 0])
+        let parts = result.visible.filter { $0.id == items[2].id }
+        XCTAssertEqual(parts.map(\.firstColumn), [1, 3])
+        XCTAssertEqual(parts.map(\.lastColumn), [1, 5])
+        XCTAssertEqual(parts.map(\.startsHere), [false, false])
+        XCTAssertEqual(parts.map(\.endsHere), [false, true])
+        XCTAssertEqual(Set(result.visible.map(\.displayID)).count, result.visible.count)
+        XCTAssertEqual(layout.presentation(capacity: .max, draftID: nil).visible, layout.segments)
+    }
+
     func testCompactWeekOccupancyPreservesFirstFreeLaneOrdering() {
         let week = LocalDay(year: 2026, month: 10, day: 19)
         let items = (0..<300).map { index in

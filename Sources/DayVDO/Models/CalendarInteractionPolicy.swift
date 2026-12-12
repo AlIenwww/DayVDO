@@ -23,6 +23,13 @@ enum CalendarDatePolicy {
         var startsHere: Bool
         var endsHere: Bool
         var id: UUID { item.id }
+        var fragment = 0
+
+        struct DisplayID: Hashable {
+            let item: UUID
+            let fragment: Int
+        }
+        var displayID: DisplayID { DisplayID(item: id, fragment: fragment) }
     }
 
     /// Existing tasks keep their normal lane during a drag. Only new drafts and
@@ -66,6 +73,51 @@ struct CalendarDateLayout: Equatable, Sendable {
                           count: max(1, (segments.map(\.lane).max() ?? 0) + 1))
         for segment in segments { lanes[segment.lane].append(segment) }
         self.lanes = lanes
+    }
+
+    /// Keep continuous bars in their original lanes. Overflow is local to each
+    /// date, so a crowded day must not hide the rest of a multi-day task.
+    func presentation(capacity: Int, draftID: UUID?) -> (visible: [CalendarDatePolicy.Segment], hidden: [Int]) {
+        var hidden = Array(repeating: 0, count: 7)
+        guard lanes.count > capacity else { return (segments, hidden) }
+
+        var visible = segments.filter { $0.lane < capacity }
+        var available = Array(repeating: Set(0..<capacity), count: 7)
+        for segment in visible {
+            for column in segment.firstColumn...segment.lastColumn {
+                available[column].remove(segment.lane)
+            }
+        }
+        for segment in segments where segment.lane >= capacity {
+            var column = segment.firstColumn
+            var fragment = 0
+            while column <= segment.lastColumn {
+                // Prefer a lane that stays free for the longest continuous run.
+                var candidates = available[column]
+                var end = column
+                while end < segment.lastColumn && !candidates.isDisjoint(with: available[end + 1]) {
+                    end += 1
+                    candidates.formIntersection(available[end])
+                }
+                guard let lane = candidates.min() else {
+                    if segment.id != draftID { hidden[column] += 1 }
+                    column += 1
+                    continue
+                }
+                var part = segment
+                part.lane = lane
+                part.fragment = fragment
+                part.firstColumn = column
+                part.lastColumn = end
+                for day in column...end { available[day].remove(lane) }
+                part.startsHere = segment.startsHere && part.firstColumn == segment.firstColumn
+                part.endsHere = segment.endsHere && part.lastColumn == segment.lastColumn
+                visible.append(part)
+                column = end + 1
+                fragment += 1
+            }
+        }
+        return (visible, hidden)
     }
 }
 

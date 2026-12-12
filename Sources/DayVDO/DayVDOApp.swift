@@ -133,12 +133,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var appearanceSubscription: AnyCancellable?
     private var legacyModalObservation: AnyCancellable?
+    private var menuBar: MenuBarAgendaController?
+    var openWindow: OpenWindowAction?
     weak var guide: OnboardingSession?
     weak var updater: AppUpdater?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        if let store {
+            menuBar = MenuBarAgendaController(store: store) { [weak self] in
+                self?.openWindow?(id: "main")
+                NSApp.activate()
+            }
+        }
         updater?.start()
         if #unavailable(macOS 15.4) {
             // Earlier systems expose the same policy on the native window.
@@ -148,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if let guide, guide.isPresented, !guide.needsReset, !guide.persist() {
@@ -170,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct DayVDOApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var store: TodoStore
     @StateObject private var navigation: AppNavigation
     @StateObject private var updater: AppUpdater
@@ -210,6 +221,7 @@ struct DayVDOApp: App {
     var body: some Scene {
         Window("DayVDO", id: "main") {
             AppRootView(store: store, navigation: navigation, guide: navigation.guide)
+                .onAppear { appDelegate.openWindow = openWindow }
                 .background { IconOnlyWindowToolbar() }
                 .environmentObject(store)
                 .environment(\.appUpdater, updater)

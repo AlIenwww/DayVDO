@@ -189,6 +189,7 @@ struct PlanningTodoPanel: View {
     @Namespace private var cardPositions
     var arrange: (TodoItem) -> Void = { _ in }
     @State private var selectedID: UUID?
+    @State private var movingID: UUID?
 
     // A task keeps its view identity when completing it moves it to another section.
     private enum Entry: Identifiable {
@@ -211,6 +212,18 @@ struct PlanningTodoPanel: View {
         }
     }
 
+    private var movement: Animation? {
+        guard let animation = store.settings.animation(.smooth(duration: 0.32),
+            for: .planningSections, reduceMotion: reduceMotion) else { return nil }
+        // Let the checkmark appear before the card moves away from the pointer.
+        return movingID != nil && store.settings.animates(.completion) ? animation.delay(0.10) : animation
+    }
+
+    private func toggle(_ item: TodoItem) {
+        guard store.toggle(item), movement != nil else { return }
+        movingID = item.id
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -219,6 +232,7 @@ struct PlanningTodoPanel: View {
                         switch entry {
                         case let .header(kind, count):
                             sectionHeader(kind, count: count)
+                                .zIndex(-1)
                         case let .task(item):
                             PlanningTodoRow(
                                 snapshot: item,
@@ -226,9 +240,12 @@ struct PlanningTodoPanel: View {
                                 isOverdue: TaskDateRangePolicy.isOverdue(item, on: day, today: today),
                                 isSelected: selectedID == item.id,
                                 select: { selectedID = item.id },
+                                toggle: toggle,
                                 edit: edit, arrange: arrange
                             )
-                            .matchedGeometryEffect(id: item.id, in: cardPositions)
+                            .geometryGroup()
+                            .matchedGeometryEffect(id: item.id, in: cardPositions, properties: .position)
+                            .zIndex(movingID == item.id ? 1 : 0)
                             .padding(.horizontal, 12).padding(.bottom, 10)
                             .transition(.opacity)
                         }
@@ -240,12 +257,20 @@ struct PlanningTodoPanel: View {
                             .padding(.vertical, 32)
                     }
                 }
-                .animation(store.settings.animation(.snappy(duration: 0.28), for: .planningSections, reduceMotion: reduceMotion), value: sections)
+                .animation(movement, value: sections)
                 .id(day)
             }
             .scrollBounceBehavior(.always, axes: .vertical)
         }
-        .onChange(of: day) { _, _ in selectedID = nil }
+        .onChange(of: day) { _, _ in
+            selectedID = nil
+            movingID = nil
+        }
+        .task(id: movingID) {
+            guard movingID != nil else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { movingID = nil }
+        }
     }
 
     private func sectionHeader(_ kind: PlanningTodoSectionKind, count: Int) -> some View {
@@ -298,6 +323,7 @@ private struct PlanningTodoRow: View {
     let isOverdue: Bool
     let isSelected: Bool
     var select: () -> Void
+    var toggle: (TodoItem) -> Void
     var edit: (TodoItem) -> Void
     let arrange: (TodoItem) -> Void
     @State private var isHovered = false
@@ -316,41 +342,42 @@ private struct PlanningTodoRow: View {
             ? .scheduled : .unscheduled
     }
 
-    var body: some View {
-        let statusAnimation = store.settings.completionAnimation(reduceMotion: reduceMotion)
-        HStack(alignment: .top, spacing: 8) {
-            Button { store.toggle(item) } label: {
-                TodoStatusIcon(status: item.status, animation: statusAnimation)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.string(item.isCompleted ? "标记为未完成" : "标记为已完成"))
-            .padding(.top, 2)
-            .contextMenu { TodoStatusMenuItems(item: item) }
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    TodoStatusTitle(title: item.title, isCompleted: item.isCompleted)
-                        .font(.body.weight(.medium))
-                        .lineLimit(2)
-                        .foregroundStyle(item.isCompleted ? .secondary : .primary)
-                        .animation(statusAnimation, value: item.status)
-                        .layoutPriority(1)
-                    if isOverdue {
-                        OverdueBadge()
+    private var taskDetails: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(item.title)
+                    .overlay(alignment: .leading) {
+                        Text(item.title)
+                            .foregroundColor(.clear)
+                            .strikethrough(color: .secondary)
+                            .mask {
+                                Rectangle().scaleEffect(x: item.isCompleted ? 1 : 0, anchor: .leading)
+                            }
+                            .accessibilityHidden(true)
                     }
-                }
-                if let project = store.project(withID: item.projectID) {
-                    Label(project.title, systemImage: "folder")
-                        .lineLimit(1)
-                }
-                if let tag = store.tag(withID: item.tagID) {
-                    TaskTagLabel(tag: tag)
-                        .lineLimit(1)
+                    .font(.body.weight(.medium))
+                    .lineLimit(2)
+                    .foregroundStyle(item.isCompleted ? .secondary : .primary)
+                    .layoutPriority(1)
+                if isOverdue {
+                    OverdueBadge()
                 }
             }
+            if let project = store.project(withID: item.projectID) {
+                Label(project.title, systemImage: "folder")
+                    .lineLimit(1)
+            }
+            if let tag = store.tag(withID: item.tagID) {
+                TaskTagLabel(tag: tag)
+                    .lineLimit(1)
+            }
+        }
+    }
 
+    private var cardContent: some View {
+        HStack(alignment: .top, spacing: 8) {
+            taskDetails
             Spacer(minLength: 4)
-
             VStack(alignment: .trailing, spacing: 7) {
                 Button {
                     isEditingDuration = true
@@ -414,8 +441,15 @@ private struct PlanningTodoRow: View {
             .fixedSize(horizontal: true, vertical: false)
         }
         .opacity(sectionKind == .completed ? 0.72 : 1)
+        .padding(.leading, 24)
         .padding(12)
+    }
+
+    var body: some View {
+        let statusAnimation = store.settings.completionAnimation(reduceMotion: reduceMotion)
+        cardContent
         .background(cardBackground, in: cardShape)
+        .background(.background, in: cardShape)
         .overlay(alignment: .leading) {
             if sectionKind == .scheduled {
                 Capsule()
@@ -427,6 +461,7 @@ private struct PlanningTodoRow: View {
             }
         }
         .overlay { stateOutline }
+        .animation(statusAnimation, value: item.isCompleted)
         .overlay {
             cardShape
                 .stroke(
@@ -437,11 +472,15 @@ private struct PlanningTodoRow: View {
         .contentShape(cardShape)
         .onTapGesture(count: 2) { edit(item) }
         .onTapGesture { select() }
+        // Keep the checkbox outside the card's double-click recognizer.
+        .overlay(alignment: .topLeading) {
+            completionButton.padding(.leading, 8).padding(.top, 10)
+        }
         .onHover { isHovered = $0 }
         .focusable()
         .focused($rowFocused)
         .onKeyPress(.space) {
-            _ = store.toggle(item)
+            toggle(item)
             return .handled
         }
         .guideTarget(.row(item.id))
@@ -491,6 +530,31 @@ private struct PlanningTodoRow: View {
 
     private var cardShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 10)
+    }
+
+    private var completionButton: some View {
+        let status = item.status
+        let previous = item.isCompleted ? item.previousIncompleteStatus : status
+        let feedback = store.settings.animation(.spring(duration: 0.23, bounce: 0.25),
+                                                  for: .completion, reduceMotion: reduceMotion)
+        return Button { toggle(item) } label: {
+            ZStack {
+                Image(systemName: previous.symbolName)
+                    .foregroundStyle(previous.color)
+                    .scaleEffect(status == .completed ? 0.7 : 1)
+                    .opacity(status == .completed ? 0 : 1)
+                Image(systemName: TodoItem.Status.completed.symbolName)
+                    .foregroundStyle(Color.accentColor)
+                    .scaleEffect(status == .completed ? 1 : 0.55)
+                    .opacity(status == .completed ? 1 : 0)
+            }
+            .animation(feedback, value: status)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.string(item.isCompleted ? "标记为未完成" : "标记为已完成"))
+        .contextMenu { TodoStatusMenuItems(item: item) }
     }
 
     private var estimateText: String? {

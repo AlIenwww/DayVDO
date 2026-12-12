@@ -126,19 +126,11 @@ struct CalendarDateWeekRow: View {
             let layout = (interaction.drag == nil && draft == nil ? preparedLayout : nil)
                 ?? CalendarDateLayout(segments: CalendarDatePolicy.previewSegments(
                     displayed, draft: draft, previewID: previewID, week: week, maxLanes: capacity))
-            let segments = layout.segments
-            let hiddenCounts: [Int] = {
-                var counts = Array(repeating: 0, count: 7)
-                for segment in segments where segment.item.id != draft?.id && segment.lane >= capacity {
-                    for column in segment.firstColumn...segment.lastColumn { counts[column] += 1 }
-                }
-                return counts
-            }()
+            let (bars, hiddenCounts) = layout.presentation(capacity: capacity, draftID: draft?.id)
             let columnWidth = geometry.size.width / 7
             let frame = geometry.frame(in: .named("calendarDateViewport"))
-            let visible = segments.filter {
-                $0.lane < capacity && ((visibleLanes?.contains($0.lane) ?? true)
-                    || $0.id == selection.selectedID || $0.id == previewID)
+            let visible = bars.filter {
+                (visibleLanes?.contains($0.lane) ?? true) || $0.id == selection.selectedID || $0.id == previewID
             }
             let dragAnimation = store.settings.calendarDragAnimation(reduceMotion: reduceMotion)
             let statusAnimation = store.settings.calendarTaskStatusAnimation(reduceMotion: reduceMotion)
@@ -150,7 +142,7 @@ struct CalendarDateWeekRow: View {
                     }
                 }
                 ZStack(alignment: .topLeading) {
-                    ForEach(visible) { segment in
+                    ForEach(visible, id: \.displayID) { segment in
                         let rect = barFrame(segment, columnWidth: columnWidth, header: header)
                         CalendarDateTaskBar(segment: segment,
                             selected: selection.selectedID == segment.id,
@@ -244,7 +236,7 @@ private struct CalendarDateDragPosition: ViewModifier {
         // A task occupying several week rows has a distinct segment in each row.
         if let namespace {
             let fragment = max(0, segment.item.startDay.distance(to: week) + 6) / 7
-            content.matchedGeometryEffect(id: Fragment(item: segment.id, weekOffset: fragment),
+            content.matchedGeometryEffect(id: Fragment(item: segment.displayID, weekOffset: fragment),
                                           in: namespace, properties: .position)
         } else {
             content
@@ -252,7 +244,7 @@ private struct CalendarDateDragPosition: ViewModifier {
     }
 
     private struct Fragment: Hashable {
-        var item: UUID
+        var item: CalendarDatePolicy.Segment.DisplayID
         var weekOffset: Int
     }
 }
