@@ -192,7 +192,7 @@ final class Settings090WindowTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.setContentSize(NSSize(width: 820, height: 650))
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         return window
     }
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
@@ -231,6 +231,6 @@ private struct SheetTerminationHarness: View {
 // A locked/offscreen desktop can report a zero-height visible screen. Keep the
 // requested content size so these tests actually exercise the intended viewport.
 @MainActor
-private final class SettingsTestWindow: NSWindow {
+private final class SettingsTestWindow: DayVDOTestWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }

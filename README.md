@@ -45,7 +45,7 @@ xcrun swift run DayVDO
 python3 Scripts/build_app.py --configuration release --output-dir dist/local-release
 ```
 
-开发时可以运行 `xcrun swift test`。测试包含原生窗口交互，运行时可能会弹出测试窗口。
+运行 `xcrun swift test` 时，窗口测试默认在后台执行。需要操作系统菜单或前台弹窗的用例会标记为跳过。要在桌面上查看测试窗口并运行这些用例，请使用 `DAYVDO_VISIBLE_TESTS=1 xcrun swift test`。
 
 ### 本地数据
 
@@ -97,7 +97,7 @@ To package a local test build with the app icon, run the following with Python 3
 python3 Scripts/build_app.py --configuration release --output-dir dist/local-release
 ```
 
-Run `xcrun swift test` to run the test suite. Some tests may open native windows.
+Run `xcrun swift test` for background window tests. Tests that require system menus or foreground popups are marked as skipped. To show test windows and include those cases, run `DAYVDO_VISIBLE_TESTS=1 xcrun swift test`.
 
 ### Local data
 

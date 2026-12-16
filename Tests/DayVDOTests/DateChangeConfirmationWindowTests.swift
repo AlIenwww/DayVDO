@@ -18,7 +18,7 @@ final class DateChangeConfirmationWindowTests: XCTestCase {
             }
             let text = controls(NSTextField.self, in: try XCTUnwrap(sheet.contentView)).map(\.stringValue).joined(separator: "\n")
             XCTAssertTrue(text.contains("需要处理 1 段安排。"))
-            XCTAssertTrue(text.contains("范围内的安排继续关联此待办"))
+            XCTAssertTrue(text.contains("仅处理落在未选日期的安排"))
             let title = L10n.string(keep ? "保留为普通安排" : "删除安排")
             try XCTUnwrap(controls(NSButton.self, in: try XCTUnwrap(sheet.contentView)).first { $0.title == title }).performClick(nil)
             settle()
@@ -83,9 +83,7 @@ final class DateChangeConfirmationWindowTests: XCTestCase {
     }
 
     private func makeWindow(language: AppLanguage = .simplifiedChinese) throws -> Fixture {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
+        _ = NSApplication.shared
         let store = TodoStore(fileURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("DayVDO-DateAlert-\(UUID())/todos.json"))
         store.settings.language = language
@@ -101,11 +99,11 @@ final class DateChangeConfirmationWindowTests: XCTestCase {
         candidate.startDay = day.adding(days: 1)
         let request = try XCTUnwrap(store.dateChangeConfirmation(for: candidate))
         let probe = DateConfirmationProbe()
-        let window = NSWindow(contentRect: NSRect(x: 180, y: 180, width: 760, height: 560),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 180, y: 180, width: 760, height: 560),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: DateConfirmationHarness(day: day, probe: probe).environmentObject(store))
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         settle()
         probe.request = request
         settle()

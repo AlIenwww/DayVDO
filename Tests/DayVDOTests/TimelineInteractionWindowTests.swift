@@ -8,6 +8,27 @@ import XCTest
 final class TimelineInteractionWindowTests: XCTestCase {
     private let day = LocalDay(year: 2026, month: 10, day: 5)
 
+    func testNewArrangementSnapsAtBothEdgesAndKeepsPreviewOnRelease() throws {
+        let next = DaySchedule(startDay: day, startMinute: 660, durationMinutes: 30,
+                               content: .independent(title: "Next", notes: ""))
+        let fixture = makeWindow(additionalSchedules: [next], acceptsActivationDrag: true)
+        defer { close(fixture) }
+        // At this zoom the 10:00 and 11:00 edges are at 192 and 282 points.
+        func point(_ y: CGFloat) -> CGPoint { screenPoint(x: 330, yFromTop: y, in: fixture.window) }
+        mouse(.leftMouseDown, at: point(201), in: fixture.window)
+        mouse(.leftMouseDragged, at: point(210), in: fixture.window)
+        mouse(.leftMouseDragged, at: point(273), in: fixture.window)
+        settle()
+        mouse(.leftMouseDragged, at: point(269), in: fixture.window)
+        settle()
+        mouse(.leftMouseUp, at: point(269), in: fixture.window)
+        settle()
+        let draft = try XCTUnwrap(fixture.probe.draft)
+        XCTAssertEqual(draft.startMinute, 600)
+        XCTAssertEqual(draft.endMinute, 660)
+        XCTAssertEqual(fixture.store.schedules.count, 2)
+    }
+
     func testBlankTimelineClickDoesNotOpenCreationDraft() throws {
         let fixture = makeWindow()
         defer { close(fixture) }
@@ -111,7 +132,6 @@ final class TimelineInteractionWindowTests: XCTestCase {
             editTodo: { _ in }, showMore: { _ in })
             .environmentObject(fixture.store).environmentObject(CalendarTodoSelection()))
         fixture.window.contentView = host
-        fixture.window.makeKeyAndOrderFront(nil)
         settle()
 
         func viewport(in view: NSView) -> CalendarWeekNativeViewport? {
@@ -134,7 +154,7 @@ final class TimelineInteractionWindowTests: XCTestCase {
         fixture.window.contentView = NSHostingView(rootView: CalendarWeekTimeline(week: day,
             visibility: .init(showCompleted: true), hourHeight: .constant(90),
             scrollMinute: .constant(480), presentationCache: cache,
-            editTodo: { _ in }).environmentObject(fixture.store))
+            editTodo: { _ in }).allowsWindowActivationEvents(true).environmentObject(fixture.store))
         settle()
 
         let source = screenPoint(x: 130, yFromTop: 145, in: fixture.window)
@@ -182,6 +202,7 @@ final class TimelineInteractionWindowTests: XCTestCase {
         }
         mouse(.leftMouseDown, at: blank, in: fixture.window)
         mouse(.leftMouseDragged, at: blankEnd, in: fixture.window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
         mouse(.leftMouseUp, at: blankEnd, in: fixture.window)
         settle()
         XCTAssertNotNil(editorWindow(fixture))
@@ -470,10 +491,16 @@ final class TimelineInteractionWindowTests: XCTestCase {
         fixture.probe.editingItem = fixture.item
         settle()
         let sheet = try XCTUnwrap(fixture.window.attachedSheet)
-        // The compact title-only header is 31 points shorter than the former title/subtitle header.
-        click(screenPoint(x: 440, yFromTop: 367, in: sheet), in: sheet)
+        // The date control is directly above the duration fields. Measure
+        // from the bottom to accommodate changes in the editor header.
+        let sheetHeight = try XCTUnwrap(sheet.contentView).bounds.height
+        click(screenPoint(x: 440, yFromTop: sheetHeight - 218, in: sheet), in: sheet)
         settle()
-        let picker = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0 !== fixture.window && $0 !== sheet })
+        let picker = try XCTUnwrap(sheet.childWindows?.first(where: \.isVisible))
+        if !DayVDOTestWindow.visibleTests {
+            XCTAssertFalse(NSApp.isActive)
+            XCTAssertLessThan(picker.level.rawValue, Int(CGWindowLevelForKey(.desktopWindow)))
+        }
         escape(in: picker)
         settle()
         XCTAssertNotNil(fixture.probe.editingItem)
@@ -512,6 +539,7 @@ final class TimelineInteractionWindowTests: XCTestCase {
     }
 
     func testContextMenuHasEditTaskAndOpensLatestTask() throws {
+        try DayVDOTestWindow.requireVisibleDesktop("system context menu")
         let fixture = makeWindow()
         defer { close(fixture) }
         var renamed = fixture.item
@@ -542,10 +570,8 @@ final class TimelineInteractionWindowTests: XCTestCase {
         var window: NSWindow
     }
 
-    private func makeWindow(additionalSchedules: [DaySchedule] = []) -> Fixture {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
+    private func makeWindow(additionalSchedules: [DaySchedule] = [], acceptsActivationDrag: Bool? = nil) -> Fixture {
+        _ = NSApplication.shared
         let store = TodoStore(fileURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("DayVDO-Interaction-\(UUID())/todos.json"))
         let item = TodoItem(title: "Window interaction task", dueDate: day.date())
@@ -554,12 +580,14 @@ final class TimelineInteractionWindowTests: XCTestCase {
         XCTAssertTrue(store.upsertSchedule(schedule))
         for value in additionalSchedules { XCTAssertTrue(store.upsertSchedule(value)) }
         let probe = TimelineWindowProbe()
-        let window = NSWindow(contentRect: NSRect(x: 180, y: 180, width: 680, height: 560),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 180, y: 180, width: 680, height: 560),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: TimelineWindowHarness(day: day, probe: probe)
+            // XCTest may deliver the first drag while its window is inactive.
+            .allowsWindowActivationEvents(acceptsActivationDrag)
             .environmentObject(store))
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         settle()
         return Fixture(store: store, item: item, schedule: schedule, probe: probe, window: window)
     }

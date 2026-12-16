@@ -8,12 +8,22 @@ import SwiftUI
 final class FrameUpdateScheduler: NSObject, ObservableObject {
     weak var view: NSView?
     private var link: CADisplayLink?
+    private var activationUpdate: Task<Void, Never>?
     private var pending: (() -> Void)?
 
     func submit(_ action: @escaping () -> Void) {
         pending = action
         guard let view, view.window != nil else { flush(); return }
-        guard link == nil else { return }
+        guard link == nil, activationUpdate == nil else { return }
+        // Display links can be suspended during activation. Coalesce those
+        // pointer events within one run-loop turn so previews still advance.
+        if !NSApp.isActive {
+            activationUpdate = Task { @MainActor [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.flush()
+            }
+            return
+        }
         let link = view.displayLink(target: self, selector: #selector(tick(_:)))
         self.link = link
         link.add(to: .main, forMode: .common)
@@ -25,6 +35,8 @@ final class FrameUpdateScheduler: NSObject, ObservableObject {
         action?()
     }
     func cancel() {
+        activationUpdate?.cancel()
+        activationUpdate = nil
         link?.invalidate(); link = nil; pending = nil
     }
 }

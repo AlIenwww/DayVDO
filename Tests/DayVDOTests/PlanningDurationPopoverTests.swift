@@ -6,9 +6,7 @@ import XCTest
 @MainActor
 final class PlanningDurationPopoverTests: XCTestCase {
     func testOutsideClickClearsEstimateAndReturnSavesAndDismisses() async throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
+        _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("todos.json")
@@ -19,11 +17,11 @@ final class PlanningDurationPopoverTests: XCTestCase {
         let host = NSHostingView(rootView: TodayView(editingItem: .constant(nil),
             selectedDay: .constant(day), hourHeight: .constant(90), timelineScrollMinute: .constant(nil))
             .environmentObject(store))
-        let window = NSWindow(contentRect: NSRect(x: 150, y: 200, width: 900, height: 520),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 150, y: 200, width: 900, height: 520),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         try await settle()
 

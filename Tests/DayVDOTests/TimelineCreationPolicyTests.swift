@@ -34,13 +34,13 @@ final class TimelineCreationPolicyTests: XCTestCase {
         )
     }
 
-    func testCaptureDistanceRemainsSixPointsAtMinimumAndMaximumZoom() {
+    func testCaptureDistanceRemainsTenPointsAtMinimumAndMaximumZoom() {
         // Hour heights 45, 90, and 180 correspond to 0.75, 1.5, and 3 points per minute.
         let zooms: [(pointsPerMinute: Double, outsideResult: Int)] = [
-            (0.75, 495), (1.5, 490), (3, 490)
+            (0.75, 500), (1.5, 495), (3, 490)
         ]
         for (pointsPerMinute, outsideResult) in zooms {
-            let captureEdge = 487 + 6 / pointsPerMinute
+            let captureEdge = 487 + 10 / pointsPerMinute
             XCTAssertEqual(
                 TimelineCreationPolicy.startMinute(
                     at: captureEdge, boundaries: [487], pointsPerMinute: pointsPerMinute
@@ -59,7 +59,7 @@ final class TimelineCreationPolicyTests: XCTestCase {
 
     func testEnteringAndLeavingMagnetRestoresFiveMinuteGrid() {
         let samples: [(pointer: Double, start: Int)] = [
-            (481, 480), (483, 487), (487, 487), (491, 487), (492, 490)
+            (480, 480), (481, 487), (487, 487), (493, 487), (494, 495)
         ]
         for (pointer, start) in samples {
             XCTAssertEqual(
@@ -69,6 +69,25 @@ final class TimelineCreationPolicyTests: XCTestCase {
                 start
             )
         }
+    }
+
+    func testMovingEdgeResistsJitterButReleasesAndCanSwitchTargets() {
+        func drag(_ minute: Double, _ edges: [Int], previous: Range<Int>? = nil) -> Range<Int> {
+            TimelineCreationPolicy.range(from: 480, anchoredAt: 480, to: minute, boundaries: edges,
+                                         pointsPerMinute: 1.5, previousRange: previous)
+        }
+        let down = drag(517, [523])
+        XCTAssertEqual(down, 480..<523)
+        XCTAssertEqual(drag(532, [523], previous: down), down)
+        XCTAssertEqual(drag(533, [523], previous: down), 480..<535)
+        XCTAssertEqual(drag(531, [523, 532], previous: down), 480..<532)
+        XCTAssertEqual(drag(526.2, [523, 529], previous: down), down)
+        XCTAssertEqual(drag(524, [523, 524], previous: down), 480..<524)
+        XCTAssertEqual(drag(531, [], previous: down), 480..<530)
+        let up = drag(455, [449], previous: down)
+        XCTAssertEqual(up, 449..<480)
+        XCTAssertEqual(drag(440, [449], previous: up), up)
+        XCTAssertEqual(drag(439, [449], previous: up), 440..<480)
     }
 
     func testClosestBoundaryWinsAndEqualDistancesChooseEarlierMinute() {

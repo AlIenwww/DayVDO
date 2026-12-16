@@ -309,7 +309,7 @@
 
 "删除安排" = "Delete arrangements";
 
-"原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理新日期范围之外的安排，范围内的安排继续关联此待办。部分超出范围的跨日安排将整段处理。" = "Previous dates: %@\nNew dates: %@\n%lld arrangements need attention.\n\nOnly arrangements outside the new date range will be affected. Arrangements within the range will stay linked to this task. Overnight arrangements partially outside the range will be handled in full.";
+"原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理落在未选日期的安排。跨日安排只要有一部分落在未选日期，就会整段处理。" = "Previous dates: %@\nNew dates: %@\nAffected time blocks: %lld\n\nOnly blocks on unselected days are affected. An overnight block is handled in full if either day is unselected.";
 
 "全部日期" = "All dates";
 "明天" = "Tomorrow";
@@ -446,7 +446,7 @@
 "在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。" = "In Calendar’s week view, double-click an empty spot inside the block you just scheduled to edit it.";
 "在总待办找到这件事，点它左边的圆圈。" = "Find it in All To-Dos and click the circle beside it.";
 "练习完成" = "Practice complete";
-"编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。" = "Edit the sample to-do. Set different start and due dates and estimate 30 minutes.";
+"编辑示例待办，选中至少两天，预计时长填 30 分钟。" = "Edit the sample to-do. Select at least two days and estimate 30 minutes.";
 "到日历的月视图，查看刚设置的日期范围。" = "Open the month view in Calendar to see the date range.";
 "拖动时间块的中间，换一个开始时间。也可以选「编辑安排」。" = "Drag the middle of the block to a new start time, or edit the schedule.";
 "拖动时间块的下边缘，改变时长。也可以编辑结束时间。" = "Drag the bottom edge to change the duration, or edit the end time.";
@@ -537,3 +537,13 @@
 "下一项安排" = "Up next";
 "今天暂无待处理事项" = "Nothing left on today’s agenda";
 "打开 DayVDO" = "Open DayVDO";
+"共 %lld 天" = "%lld days";
+"标记当天已做" = "Mark this day done";
+"取消当天已做" = "Undo this day";
+"当天已做" = "Done for this day";
+"已做 %lld/%lld 天" = "%lld/%lld days done";
+"移除当天" = "Remove this day";
+"删除整个待办" = "Delete entire to-do";
+"共 1 天" = "1 day";
+"完成整个待办" = "Complete entire to-do";
+"重置进度" = "Reset progress";

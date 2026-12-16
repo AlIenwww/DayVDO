@@ -113,11 +113,11 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = NSApplication.shared
         let probe = WeekPagerProbe()
         let host = NSHostingView(rootView: WeekPagerHarness(probe: probe))
-        let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 700, height: 500),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 50, y: 50, width: 700, height: 500),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         try await settle(host)
         let pager = try XCTUnwrap(scrollViews(host).first { ($0.documentView?.bounds.width ?? 0) > 1400 })
@@ -164,6 +164,336 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         XCTAssertEqual(pager.contentView.bounds.minX, 52 * 840 + 120, accuracy: 1)
     }
 
+    func testMonthTrackpadReleaseMovesThroughIntermediateRowsAndCanBeInterrupted() async throws {
+        _ = NSApplication.shared
+        let monday = LocalDay(year: 2026, month: 9, day: 28)
+        let marker = TaskTag(name: "Marker", color: .init(red: 1, green: 0, blue: 0.8))
+        let items = (-7..<84).map { i in
+            var item = TodoItem(title: "Run \(i)", startDate: monday.adding(days: i).date(),
+                                dueDate: monday.adding(days: i + 2).date())
+            if i == 28 { item.tagID = marker.id }
+            return item
+        }
+        let store = TodoStore(practiceSnapshot: .init(items: items, projects: [], tags: [marker], settings: .init()))
+        store.settings.startWeekOnMonday = true
+        let session = CalendarTimelineSession()
+        session.topWeek = monday
+        let cache = CalendarWindowCache()
+        let host = NSHostingView(rootView: MonthScrollWorkload(session: session, cache: cache).environmentObject(store))
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 20, y: 30, width: 930, height: 750),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.presentForTesting()
+        defer { cache.cancel(); window.contentView = nil; window.close() }
+        try await settle(host)
+        func findInput(_ view: NSView) -> CalendarMonthScrollInput? {
+            (view as? CalendarMonthScrollInput) ?? view.subviews.lazy.compactMap(findInput).first
+        }
+        let input = try XCTUnwrap(findInput(host))
+        let pane = try XCTUnwrap(input.enclosingScrollView)
+        XCTAssertNotNil(input.window?.screen)
+        let height = (pane.contentView.bounds.height - pane.contentInsets.top - pane.contentInsets.bottom) / 6
+        let initial = pane.contentView.bounds.minY
+        var row: CGFloat { (pane.contentView.bounds.minY - initial) / height }
+        var time = ProcessInfo.processInfo.systemUptime
+        func send(_ dy: CGFloat, _ phase: Int64, _ dt: Double, momentum: Int64 = 0) {
+            time += dt
+            let event = wheel(dx: 0, dy: dy, phase: phase, momentum: momentum, at: time, in: window)
+            // Don't let unrelated physical clicks suppress a synthetic gesture.
+            if NSEvent.pressedMouseButtons == 0 {
+                NSApp.sendEvent(event)
+            } else {
+                XCTAssertTrue(input.route(event, pressedMouseButtons: 0))
+            }
+        }
+        func paintedMarker() throws -> CGFloat? {
+            let rect = CGRect(x: 0, y: 0, width: 52, height: host.bounds.height)
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsHigh) / rect.height
+            for y in 0..<bitmap.pixelsHigh {
+                for x in [18, 19] {
+                    if let c = bitmap.colorAt(x: Int(CGFloat(x) * scale), y: y)?.usingColorSpace(.sRGB),
+                       c.redComponent - c.greenComponent > 0.35,
+                       c.blueComponent - c.greenComponent > 0.25, c.alphaComponent > 0.5 {
+                        return CGFloat(y) / scale
+                    }
+                }
+            }
+            return nil
+        }
+        func checkSnap(to end: CGFloat, checkPaint: Bool = false) async throws {
+            let from = row
+            let direction: CGFloat = end > from ? 1 : -1
+            var steps = [from]
+            // Capture the actual colored stripe, including under a slow draw.
+            // A moving clip origin alone does not guarantee the cards moved.
+            var paint: [CGFloat] = []
+            if checkPaint { paint.append(try XCTUnwrap(paintedMarker())) }
+            for _ in 0..<26 {
+                try await Task.sleep(for: .milliseconds(13))
+                host.layoutSubtreeIfNeeded()
+                if abs(row - steps.last!) > 0.005 {
+                    steps.append(row)
+                    if checkPaint {
+                        let y = try XCTUnwrap(paintedMarker())
+                        XCTAssertEqual(y, paint[0] - (row - from) * height, accuracy: 2)
+                        paint.append(y)
+                    }
+                }
+            }
+            print("SNAP start=\(from) end=\(end) intermediate=\(steps.count - 2)")
+            if checkPaint {
+                print("SNAP_PAINT", paint)
+                XCTAssertGreaterThan(Set(paint).count, 4)
+                let largestStep = zip(paint, paint.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+                XCTAssertLessThan(largestStep, abs(end - from) * height * 0.5, "\(paint)")
+            }
+            XCTAssertGreaterThan(steps.count, 4, "Missing intermediate movement: \(steps)")
+            XCTAssertTrue(zip(steps, steps.dropFirst()).allSatisfy { ($1 - $0) * direction > 0 }, "\(steps)")
+            XCTAssertEqual(row, end, accuracy: 0.012, "\(steps)")
+        }
+
+        send(0, 1, 0)
+        send(-height * 0.65, 2, 0.48)
+        send(0, 4, 0.15)
+        XCTAssertEqual(row, 0.65, accuracy: 0.02)
+        try await checkSnap(to: 1)
+        send(0, 1, 1)
+        send(-height * 0.45, 2, 0.05)
+        send(0, 4, 0.01)
+        send(-height, 0, 0.01, momentum: 1)
+        XCTAssertEqual(row, 1.45, accuracy: 0.02)
+        try await checkSnap(to: 4, checkPaint: true) // October 26 is the first week of November.
+        XCTAssertEqual(session.topWeek, monday.adding(days: 28))
+
+        send(0, 1, 1)
+        send(height * 0.45, 2, 0.05)
+        send(0, 4, 0.01)
+        try await checkSnap(to: 0, checkPaint: true)
+        XCTAssertEqual(session.topWeek, monday)
+        send(0, 1, 1)
+        send(-height * 0.45, 2, 0.05)
+        send(0, 4, 0.01)
+        try await checkSnap(to: 4)
+
+        send(0, 1, 1)
+        send(height * 0.5, 2, 0.05)
+        send(0, 4, 0.01)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertLessThan(row, 3.49)
+        XCTAssertGreaterThan(row, 0)
+        send(0, 1, 0.08)
+        let interrupted = row
+        try await Task.sleep(for: .milliseconds(270))
+        XCTAssertEqual(row, interrupted, accuracy: 0.01)
+        send(-height * (3.63 - interrupted), 2, 0.52)
+        send(0, 4, 0.15)
+        try await checkSnap(to: 4)
+
+        send(0, 1, 1)
+        send(-height * 2.2, 2, 0.1)
+        send(0, 4, 0.01)
+        send(-height * 0.8, 0, 0.01, momentum: 1)
+        send(-height, 0, 0.03, momentum: 2)
+        send(0, 0, 0.04, momentum: 3)
+        XCTAssertEqual(row, 8, accuracy: 0.03)
+        try await checkSnap(to: 9)
+
+        store.settings.disabledAnimations.insert(.calendarScroll)
+        try await settle(host)
+        send(0, 1, 1)
+        send(height * 0.66, 2, 0.45)
+        send(0, 4, 0.12)
+        XCTAssertEqual(row, 8, accuracy: 0.012)
+    }
+
+    func testZoomKeepsCenterAndAxisTogetherInWeekAndDay() async throws {
+        try await checkZoom(pinching: false)
+    }
+
+    func testRapidPinchesInDayAndWeekReverseWithoutDrift() async throws {
+        try await checkZoom(pinching: true)
+    }
+
+    private func checkZoom(pinching: Bool) async throws {
+        _ = NSApplication.shared
+        for week in [true, false] {
+            let probe = WeekViewProbe()
+            let cache = CalendarWindowCache()
+            if pinching { probe.minute = 1080 }
+            let tasks = (0..<24).map { TodoItem(title: "Plan \($0)", dueDate: probe.original.date()) }
+            let schedules = (0..<24).map {
+                DaySchedule(startDay: probe.original, startMinute: $0 * 60, durationMinutes: 36,
+                            content: .todo(tasks[$0].id))
+            }
+            let store = TodoStore(practiceSnapshot: .init(items: pinching ? tasks : [], projects: [], tags: [], settings: .init(),
+                                                        schedules: pinching ? schedules : []))
+            let root = Group {
+                if week {
+                    WeekViewHarness(probe: probe, cache: cache)
+                } else {
+                    ZoomDayHarness(position: probe.position, day: probe.original)
+                }
+            }
+            let host = NSHostingView(rootView: root.environmentObject(store).environmentObject(CalendarTodoSelection()))
+            let window = DayVDOTestWindow(contentRect: NSRect(x: 50, y: 50, width: 754, height: 600),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { cache.cancel(); window.contentView = nil; window.close() }
+            if pinching { window.presentForTesting() }
+            try await settle(host)
+            func monitor(in view: NSView) -> TimelineZoomMonitor.ZoomInputView? {
+                if let monitor = view as? TimelineZoomMonitor.ZoomInputView,
+                   monitor.convert(monitor.bounds, to: host).intersection(host.bounds).width > 300 {
+                    return monitor
+                }
+                for child in view.subviews {
+                    if let found = monitor(in: child) { return found }
+                }
+                return nil
+            }
+            let input = try XCTUnwrap(monitor(in: host))
+            if pinching { XCTAssertNotNil(input.window?.screen) }
+            let panes = scrollViews(host).filter {
+                ($0.documentView?.bounds.height ?? 0) > 2000 && $0.convert($0.bounds, to: host).intersects(host.bounds)
+            }
+            let point = input.convert(CGPoint(x: input.bounds.midX, y: input.bounds.midY), to: nil)
+            let pane = try XCTUnwrap(panes.first { $0.bounds.contains($0.convert(point, from: nil)) })
+            let axis = panes.first { $0.bounds.width == 54 }
+            if week { XCTAssertNotNil(axis) }
+            let height = pane.contentView.bounds.height - pane.contentInsets.top - pane.contentInsets.bottom
+            let anchor = TimelineZoomPolicy.anchor(scrollOffset: pane.contentView.bounds.minY + pane.contentInsets.top,
+                viewportHeight: height, hourHeight: probe.height)
+            if pinching {
+                let list = week ? nil : try XCTUnwrap(scrollViews(host).first { $0.bounds.width == 280 })
+                let listFrame = list.map { $0.convert($0.bounds, to: host) }
+                let listOffset = list?.contentView.bounds.minY
+                func pinch(_ phase: NSEvent.Phase, _ amount: CGFloat = 0) {
+                    let event = WindowPinchEvent()
+                    event.eventWindow = window
+                    event.location = point
+                    event.amount = amount
+                    event.step = phase
+                    NSApp.sendEvent(event)
+                }
+                var worst: CGFloat = 0
+                var axisGap: CGFloat = 0
+                func sample(_ count: Int, direction: CGFloat, until target: CGFloat? = nil) async throws {
+                    var previous = probe.height
+                    let start = CACurrentMediaTime()
+                    var changes: [Double] = []
+                    for _ in 0..<count {
+                        try await Task.sleep(for: .milliseconds(9))
+                        host.layoutSubtreeIfNeeded()
+                        let rendered = ((pane.documentView?.bounds.height ?? 0) - 24) / 24
+                        let y = pane.contentView.bounds.minY + pane.contentInsets.top
+                        let expected = TimelineZoomPolicy.scrollOffset(keeping: anchor, hourHeight: rendered,
+                                                                      viewportHeight: height)
+                        worst = max(worst, abs(y - expected))
+                        if let axis { axisGap = max(axisGap, abs(axis.contentView.bounds.minY - y)) }
+                        if let list, let listFrame, let listOffset {
+                            XCTAssertEqual(list.convert(list.bounds, to: host).minY, listFrame.minY, accuracy: 1)
+                            XCTAssertEqual(list.contentView.bounds.minY, listOffset, accuracy: 1)
+                        }
+                        XCTAssertGreaterThanOrEqual((probe.height - previous) * direction, -0.01,
+                                                    "Moved in the old direction, week = \(week)")
+                        if previous != probe.height { changes.append((CACurrentMediaTime() - start) * 1000) }
+                        previous = probe.height
+                        if probe.height == target { break }
+                    }
+                    if count > 10 {
+                        print("ZOOM_BURST", week, direction, changes.map { Int($0) })
+                    }
+                }
+                pinch(.began)
+                for _ in 0..<10 { pinch(.changed, 0.16) }
+                XCTAssertEqual(probe.height, 90, accuracy: 0.01)
+                // Reverse at the first observed change. A fixed sample count
+                // can let the burst finish before the test changes direction.
+                for _ in 0..<6 where probe.height == 90 { try await sample(1, direction: 1) }
+                let mid = probe.height
+                XCTAssertGreaterThan(mid, 90)
+                XCTAssertLessThan(mid, 180)
+                pinch(.changed, -0.12)
+                try await sample(4, direction: -1)
+                XCTAssertLessThan(probe.height, mid)
+                for _ in 0..<9 { pinch(.changed, -0.22) }
+                pinch(.ended)
+                try await sample(1, direction: -1)
+                // Recontact before the first animation has settled.
+                pinch(.began)
+                for _ in 0..<16 { pinch(.changed, 0.18) }
+                try await sample(47, direction: 1)
+                XCTAssertEqual(probe.height, 180, accuracy: 0.01)
+                for _ in 0..<16 { pinch(.changed, -0.21) }
+                pinch(.ended)
+                try await sample(47, direction: -1, until: 45)
+                XCTAssertEqual(probe.height, 45, accuracy: 0.01)
+                // Regrip after reaching the bottom clamp. The center minute
+                // should return when we enlarge the timeline again.
+                pinch(.began)
+                pinch(.changed, 1)
+                try await sample(20, direction: 1, until: 90)
+                XCTAssertEqual(probe.height, 90, accuracy: 0.01)
+                // Continuous small events must not stall after reaching a target.
+                var observed: Set<CGFloat> = []
+                for _ in 0..<16 {
+                    pinch(.changed, 0.012)
+                    try await sample(1, direction: 1)
+                    observed.insert(probe.height)
+                }
+                try await sample(5, direction: 1)
+                XCTAssertEqual(probe.height, 90 * pow(1.012, 16), accuracy: 0.01)
+                XCTAssertGreaterThan(observed.count, 3)
+                pinch(.changed, -0.7)
+                pinch(.ended)
+                try await sample(20, direction: -1)
+                XCTAssertEqual(probe.height, 45, accuracy: 0.01)
+                print("PINCH week=\(week) maxDrift=\(worst) axisGap=\(axisGap)")
+                XCTAssertLessThan(worst, 2, "Pinch center drift, week = \(week)")
+                XCTAssertLessThan(axisGap, 2, "Pinch axis drift")
+
+                // Native wheel dispatch needs a full AppKit event. Check that
+                // the pane scrolls again after the pinch reaches minimum scale.
+                let before = pane.contentView.bounds.minY
+                XCTAssertFalse(probe.position.zoom.isActive)
+                for phase: Int64 in [1, 2, 2, 2, 4] {
+                    let event = wheel(dx: 0, dy: phase == 2 ? 27 : 0, phase: phase, point: point, in: window)
+                    let native = try XCTUnwrap(event.cgEvent.flatMap { NSEvent(cgEvent: $0) })
+                    pane.scrollWheel(with: native)
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                try await Task.sleep(for: .milliseconds(160))
+                XCTAssertLessThan(pane.contentView.bounds.minY, before - 20, "Locked after pinch, week = \(week)")
+                if let axis {
+                    XCTAssertEqual(axis.contentView.bounds.minY, pane.contentView.bounds.minY, accuracy: 2)
+                }
+                continue
+            }
+            for deltas: [CGFloat] in [[50], [-75], [25], [20, -40, 50, -30]] {
+                let target = probe.height + deltas.reduce(0, +) * 0.8
+                var worst: CGFloat = 0
+                var axisGap: CGFloat = 0
+                for step in 0..<35 {
+                    if step < deltas.count { input.zoom(deltas[step], true) }
+                    try await Task.sleep(for: .milliseconds(18))
+                    host.layoutSubtreeIfNeeded()
+                    let y = pane.contentView.bounds.minY + pane.contentInsets.top
+                    let expected = TimelineZoomPolicy.scrollOffset(keeping: anchor, hourHeight: probe.height,
+                        viewportHeight: height)
+                    worst = max(worst, abs(y - expected))
+                    if let axis { axisGap = max(axisGap, abs(axis.contentView.bounds.minY - y)) }
+                }
+                XCTAssertEqual(probe.height, target, accuracy: 0.01, "week = \(week)")
+                XCTAssertLessThan(worst, 2, "center drift, week = \(week)")
+                XCTAssertLessThan(axisGap, 2, "axis drift")
+            }
+        }
+    }
+
     func testRealWeekKeepsAxisFixedAndSynchronizesAdjacentTimelines() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DayVDO-WeekColumns-\(UUID())")
@@ -181,11 +511,11 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         let cache = CalendarWindowCache()
         let host = NSHostingView(rootView: WeekViewHarness(probe: probe, cache: cache)
             .environmentObject(store).environmentObject(CalendarTodoSelection()))
-        let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 754, height: 600),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 50, y: 50, width: 754, height: 600),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { cache.cancel(); window.contentView = nil; window.close() }
         try await settle(host)
         let pager = try XCTUnwrap(scrollViews(host).first { ($0.documentView?.bounds.width ?? 0) > 1400 })
@@ -261,11 +591,11 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = NSApplication.shared
         let probe = WeekPagerProbe()
         let host = NSHostingView(rootView: WeekPagerHarness(probe: probe))
-        let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 700, height: 500),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 50, y: 50, width: 700, height: 500),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         try await settle(host)
         let pager = try XCTUnwrap(scrollViews(host).first { ($0.documentView?.bounds.width ?? 0) > 1400 })
@@ -344,11 +674,11 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             animatesScroll: false, settledAtDay: { reported = $0 }) { _ in Color.clear }
         let coordinator = input.makeCoordinator()
         let view = CalendarWeekNativeViewport(frame: CGRect(x: 0, y: 0, width: 700, height: 500))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let window = DayVDOTestWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         coordinator.attach(view)
         coordinator.update(input, environment: EnvironmentValues())
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         view.layoutSubtreeIfNeeded()
         defer { coordinator.stop(); window.contentView = nil; window.close() }
         input.navigationID = UUID(); input.navigationDay = destination
@@ -464,10 +794,10 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = NSApplication.shared
         let probe = WeekPagerProbe()
         let host = NSHostingView(rootView: WeekPagerHarness(probe: probe, inset: inset))
-        let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 700, height: 500),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 50, y: 50, width: 700, height: 500),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         try await settle(host)
         return (host, window, try XCTUnwrap(findRouter(host)))
     }
@@ -529,6 +859,18 @@ private struct WeekPagerHarness: View {
     }
 }
 
+private final class WindowPinchEvent: NSEvent {
+    weak var eventWindow: NSWindow?
+    var location = CGPoint.zero
+    var amount: CGFloat = 0
+    var step: NSEvent.Phase = []
+    override var window: NSWindow? { eventWindow }
+    override var locationInWindow: NSPoint { location }
+    override var type: NSEvent.EventType { .magnify }
+    override var phase: NSEvent.Phase { step }
+    override var magnification: CGFloat { amount }
+}
+
 // CGEvent-backed NSEvents created in a test have no window association.
 // Preserve their native deltas/phases, supplying only the missing routing metadata.
 private final class WindowWheelEvent: NSEvent {
@@ -569,6 +911,15 @@ private final class WeekViewProbe: ObservableObject {
     @Published var navigationID: UUID?
     @Published var navigationDate: Date?
 }
+private struct ZoomDayHarness: View {
+    @Bindable var position: CalendarWeekViewportPosition
+    let day: LocalDay
+    var body: some View {
+        TodayView(editingItem: .constant(nil), selectedDay: .constant(day),
+            hourHeight: $position.hourHeight, timelineScrollMinute: $position.scrollMinute)
+    }
+}
+
 private struct WeekViewHarness: View {
     @ObservedObject var probe: WeekViewProbe
     let cache: CalendarWindowCache

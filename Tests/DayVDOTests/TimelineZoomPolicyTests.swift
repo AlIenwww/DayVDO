@@ -21,6 +21,32 @@ final class TimelineZoomPolicyTests: XCTestCase {
         XCTAssertEqual(height, 45)
     }
 
+    func testPinchBurstCannotMoveTheWholeRangeInOneFrame() {
+        for fps in [60, 120] {
+            let maximumStep = 600 / CGFloat(fps)
+            XCTAssertEqual(TimelineZoomPolicy.nextFrame(current: 45, target: 180, framesPerSecond: fps),
+                           45 + maximumStep)
+            XCTAssertEqual(TimelineZoomPolicy.nextFrame(current: 180, target: 45, framesPerSecond: fps),
+                           180 - maximumStep)
+        }
+    }
+
+    func testSmallPinchesFollowFingersWithoutASettlingTail() {
+        XCTAssertEqual(TimelineZoomPolicy.nextFrame(current: 90, target: 93, framesPerSecond: 120), 93)
+        XCTAssertEqual(TimelineZoomPolicy.nextFrame(current: 93, target: 89, framesPerSecond: 60), 89)
+    }
+
+    func testZoomDoesNotSlowDownWhenFramesAreMissedOrJumpAfterAStall() {
+        for rate in [30, 60, 120] {
+            var height: CGFloat = 180
+            for _ in 0..<(rate / 10) {
+                height = TimelineZoomPolicy.nextFrame(current: height, target: 45, framesPerSecond: rate)
+            }
+            XCTAssertEqual(height, 120, accuracy: 0.01)
+        }
+        XCTAssertEqual(TimelineZoomPolicy.nextFrame(current: 180, target: 45, framesPerSecond: 1), 160)
+    }
+
     func testHourHeightIsClampedAtBothExtremes() {
         XCTAssertEqual(TimelineZoomPolicy.clampedHourHeight(1), 45)
         XCTAssertEqual(TimelineZoomPolicy.clampedHourHeight(90), 90)

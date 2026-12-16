@@ -19,7 +19,7 @@ final class TimelinePopoverPresentationTests: XCTestCase {
 
         let app = NSApplication.shared
         let commandName = Notification.Name("DayVDO-TimelinePopover-\(UUID())")
-        let window = NSWindow(
+        let window = DayVDOTestWindow(
             contentRect: NSRect(x: 120, y: 120, width: 640, height: 500),
             styleMask: [.titled, .closable],
             backing: .buffered,
@@ -31,7 +31,7 @@ final class TimelinePopoverPresentationTests: XCTestCase {
                 .environmentObject(store)
         )
         let existingWindows = Set(app.windows.map(\.windowNumber))
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer {
             NotificationCenter.default.post(name: commandName, object: nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))

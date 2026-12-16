@@ -41,7 +41,7 @@ enum GuideStep: String, Codable, CaseIterable {
         case .locate: "在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。"
         case .complete: "在总待办找到这件事，点它左边的圆圈。"
         case .done: "练习完成"
-        case .dateRange: "编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。"
+        case .dateRange: "编辑示例待办，选中至少两天，预计时长填 30 分钟。"
         case .seeDates: "到日历的月视图，查看刚设置的日期范围。"
         case .move: "拖动时间块的中间，换一个开始时间。也可以选「编辑安排」。"
         case .resize: "拖动时间块的下边缘，改变时长。也可以编辑结束时间。"

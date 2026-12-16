@@ -33,11 +33,11 @@ final class Settings091PreviewTests: XCTestCase {
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, scheme)
             let host = NSHostingView(rootView: gallery)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 1180),
+            let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 1180),
                 styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
-            window.makeKeyAndOrderFront(nil)
+            window.presentForTesting()
             for _ in 0..<5 {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(40))
@@ -60,11 +60,11 @@ final class Settings091PreviewTests: XCTestCase {
         let host = NSHostingView(rootView: AnimationSettingsPreview()
             .environmentObject(store)
             .frame(width: 440).padding(20))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 850),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 850),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         for _ in 0..<5 {
             host.layoutSubtreeIfNeeded()

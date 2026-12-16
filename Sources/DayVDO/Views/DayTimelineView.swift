@@ -79,10 +79,8 @@ struct DayTimelineView: View {
     @State private var creationAnchor = CGPoint.zero
     @State private var titleFrames: [UUID: CGRect] = [:]
     @State private var statusFrames: [UUID: CGRect] = [:]
-    @State private var magnificationBase: CGFloat?
-    @State private var magnificationAnchor: TimelineZoomAnchor?
-    @State private var zoomTarget: CGFloat?
-    @State private var previousMagnification: CGFloat = 1
+    @State private var zooming = false
+    @State private var zoomClip = TimelineZoomClip.Anchor()
     @State private var interaction: Interaction?
     @State private var preview: DaySchedule?
     @State private var createRange: Range<Int>?
@@ -108,6 +106,11 @@ struct DayTimelineView: View {
     }
     private enum Mode { case move, start, end, create }
     private var pixelsPerMinute: CGFloat { hourHeight / 60 }
+    private var visibleZoomRange: ClosedRange<CGFloat> {
+        let top = scrollOffset - TimelineZoomPolicy.verticalContentInset
+        let overscan: CGFloat = 80
+        return (top - overscan)...(top + viewportHeight + overscan)
+    }
     private var currentMinute: Int {
         let components = Calendar.current.dateComponents([.hour, .minute], from: now)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
@@ -143,10 +146,19 @@ struct DayTimelineView: View {
             let layout = layoutCache.value(day: day, schedules: displayed, prioritizing: placementPriority)
             let schedulesByID = layout.schedulesByID
             let placements = layout.placements
+            // Keep the full layout for column widths and hit testing. During
+            // a pinch, only lay out cards in or just outside the viewport.
+            let timelinePadding = TimelineZoomPolicy.verticalContentInset
+            let zoomRange: ClosedRange<CGFloat>? = zooming ? visibleZoomRange : nil
+            let visiblePlacements = zoomRange.map { range in
+                placements.filter {
+                    CGFloat($0.interval.upperBound) * pixelsPerMinute > range.lowerBound
+                        && CGFloat($0.interval.lowerBound) * pixelsPerMinute < range.upperBound
+                }
+            } ?? placements
             let lineY = day == LocalDay(now) ? CGFloat(currentMinute) * pixelsPerMinute : nil
             let timelineHeight = hourHeight * 24
             let emptyStateHeight: CGFloat = 72
-            let timelinePadding: CGFloat = 12
             // Near midnight, keep the empty state within the scrollable content.
             let extraBottomPadding = displayed.isEmpty
                 ? max(0, (lineY ?? 0) + emptyStateHeight - timelineHeight - timelinePadding) : 0
@@ -175,19 +187,19 @@ struct DayTimelineView: View {
                     TimelineDrawing(version: TodayTimelineDrawingVersion(day: day,
                         schedules: displayed, revision: store.timelineContentRevision,
                         animatesCompletion: !reduceMotion && store.settings.animates(.completion),
-                        width: timelineWidth, hourHeight: hourHeight, selectedID: selectedID,
+                        width: timelineWidth, hourHeight: hourHeight, zoomRange: zoomRange, selectedID: selectedID,
                         draftID: draftID, activeID: placementPriority,
                         currentMinute: day == LocalDay(now) ? currentMinute : nil,
                         locale: L10n.locale.identifier)) {
-                    ForEach(placements) { placement in
-                        if let schedule = schedulesByID[placement.id] {
-                            if schedule.id == draftID {
-                                previewBand(placement, width: timelineWidth)
-                            } else {
-                                scheduleBlock(schedule, placement: placement, width: timelineWidth)
+                        ForEach(visiblePlacements) { placement in
+                            if let schedule = schedulesByID[placement.id] {
+                                if schedule.id == draftID {
+                                    previewBand(placement, width: timelineWidth)
+                                } else {
+                                    scheduleBlock(schedule, placement: placement, width: timelineWidth)
+                                }
                             }
                         }
-                    }
                     }.equatable()
                     TimelineTimeLabels(hourHeight: hourHeight,
                                        currentMinute: day == LocalDay(now) ? currentMinute : nil)
@@ -201,7 +213,7 @@ struct DayTimelineView: View {
                     }
                     if let trailingPanel {
                         PlanningTodoViewport(panel: trailingPanel, isDropTarget: isReturningToList,
-                                             castsShadow: reservedTrailingWidth == 0)
+                                             castsShadow: reservedTrailingWidth == 0, zooming: zooming)
                             .frame(width: trailingPanelWidth, height: 1)
                     }
                 }
@@ -216,6 +228,7 @@ struct DayTimelineView: View {
                         .gesture(creationGesture)
                 }
                 .padding(.bottom, extraBottomPadding)
+                .background(TimelineZoomClip(view: zoomClip))
 
             }
             .contentMargins(.trailing, reservedTrailingWidth, for: .scrollIndicators)
@@ -243,7 +256,6 @@ struct DayTimelineView: View {
                     }
                 }
             }
-            .scrollDisabled(magnificationAnchor != nil)
             .coordinateSpace(name: "planningViewport")
             .contentShape(Rectangle())
             .background(alignment: .leading) {
@@ -273,7 +285,8 @@ struct DayTimelineView: View {
                                       maximumOffset: max(0, value.contentSize.height + value.contentInsets.top
                                           + value.contentInsets.bottom - value.containerSize.height))
             } action: { _, value in
-                scrollOffset = value.offset
+                // A layout callback may still describe the previous zoom frame.
+                if !zooming { scrollOffset = value.offset }
                 viewportHeight = value.height
                 maximumScrollOffset = value.maximumOffset
                 isViewportReady = value.height > 0
@@ -292,15 +305,11 @@ struct DayTimelineView: View {
                 needsInitialPosition = true
                 isViewportReady = false
                 cancel()
-                magnificationBase = nil
-                magnificationAnchor = nil
-                zoomTarget = nil
+                zooming = false
             }
             .onChange(of: day) { _, _ in
                 cancel()
-                magnificationBase = nil
-                magnificationAnchor = nil
-                zoomTarget = nil
+                zooming = false
                 selectedID = nil
                 presentation = nil
                 restoredScrollMinute = nil
@@ -320,7 +329,7 @@ struct DayTimelineView: View {
             }
             .onChange(of: scrollOffset) { _, _ in dismissOffscreenPopover() }
             .onScrollPhaseChange { _, newPhase in
-                if newPhase == .idle && !needsInitialPosition {
+                if newPhase == .idle && !needsInitialPosition && !zooming {
                     restoredScrollMinute = scrollOffset / max(pixelsPerMinute, 0.001)
                 }
             }
@@ -332,52 +341,23 @@ struct DayTimelineView: View {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             }
-            .task(id: needsZoomTicks) {
-                guard needsZoomTicks else { return }
-                while !Task.isCancelled {
-                    advanceZoom()
-                    try? await Task.sleep(for: .milliseconds(16))
-                }
-            }
-            .simultaneousGesture(
-                MagnificationGesture()
-                    .onChanged { scale in
-                        if magnificationBase == nil {
-                            magnificationBase = hourHeight
-                            previousMagnification = 1
-                            zoomTarget = hourHeight
-                            magnificationAnchor = TimelineZoomPolicy.anchor(
-                                scrollOffset: scrollOffset,
-                                viewportHeight: viewportHeight,
-                                hourHeight: hourHeight
-                            )
-                        }
-                        // Accumulate input against the bounded target so reversing
-                        // at a limit responds immediately, without a dead zone.
-                        zoomTarget = TimelineZoomPolicy.clampedHourHeight(
-                            (zoomTarget ?? hourHeight) * scale / max(0.001, previousMagnification)
-                        )
-                        previousMagnification = scale
-                    }
-                    .onEnded { _ in
-                        magnificationBase = nil
-                    }
-            )
             .background(alignment: .leading) {
-                TimelineControlScrollMonitor { delta, precise in
-                    let sensitivity: CGFloat = precise ? 0.8 : 8
-                    if magnificationAnchor == nil {
-                        magnificationAnchor = TimelineZoomPolicy.anchor(
-                            scrollOffset: scrollOffset,
-                            viewportHeight: viewportHeight,
-                            hourHeight: hourHeight
-                        )
-                    }
-                    zoomTarget = TimelineZoomPolicy.clampedHourHeight(
-                        (zoomTarget ?? hourHeight) + delta * sensitivity
-                    )
+                TimelineZoomMonitor(
+                    day: day, enabled: interaction == nil && !externalActive,
+                    animated: !reduceMotion && store.settings.animates(.timelineZoom),
+                    zooming: $zooming, hourHeight: $hourHeight, viewportHeight: viewportHeight,
+                    offset: { scrollOffset }
+                ) { y in
+                    zoomClip.prepareForZoom(to: y)
+                    scrollOffset = y
+                    position.scrollTo(y: y)
                 }
                 .frame(width: timelineWidth, height: geometry.size.height)
+            }
+            .onChange(of: zooming) { _, active in
+                if !active && !needsInitialPosition {
+                    restoredScrollMinute = scrollOffset / max(pixelsPerMinute, 0.001)
+                }
             }
             .focusable().focusEffectDisabled().focused($isFocused)
             .editorReturnSubmission(enabled: presentation?.mode == .editor || creationDraft.wrappedValue != nil) {
@@ -407,7 +387,7 @@ struct DayTimelineView: View {
             .onKeyPress(.space) {
                 guard let schedule = store.schedule(withID: selectedID),
                       let todo = store.item(withID: schedule.todoID) else { return .ignored }
-                store.toggle(todo); return .handled
+                store.toggle(todo, on: day); return .handled
             }
             .onKeyPress(.return) {
                 if let id = creationDraft.wrappedValue?.id ?? (presentation?.mode == .editor ? presentation?.scheduleID : nil) {
@@ -490,13 +470,20 @@ struct DayTimelineView: View {
     }
 
     private func grid(width: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(0..<49, id: \.self) { half in
-                let y = CGFloat(half) * hourHeight / 2
-                Rectangle().fill(Color.secondary.opacity(half.isMultiple(of: 2) ? 0.18 : 0.07))
-                    .frame(width: max(1, width - gutter), height: 1).offset(x: gutter, y: y)
+        Canvas { context, _ in
+            var hours = Path()
+            var halves = Path()
+            for half in 0...48 {
+                let line = CGRect(x: gutter, y: CGFloat(half) * hourHeight / 2,
+                                  width: max(1, width - gutter), height: 1)
+                if half.isMultiple(of: 2) { hours.addRect(line) }
+                else { halves.addRect(line) }
             }
-        }.allowsHitTesting(false)
+            context.fill(hours, with: .color(.secondary.opacity(0.18)))
+            context.fill(halves, with: .color(.secondary.opacity(0.07)))
+        }
+        .frame(width: width, height: hourHeight * 24 + 1)
+        .allowsHitTesting(false)
     }
 
     private func scheduleBlock(_ schedule: DaySchedule, placement: DayPlanningPolicy.Placement, width: CGFloat) -> some View {
@@ -530,10 +517,16 @@ struct DayTimelineView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         if let todo, height >= 24 {
-                            Button { store.toggle(todo) } label: {
-                                TodoStatusIcon(status: todo.status, animation: store.settings.completionAnimation(reduceMotion: reduceMotion))
+                            Button { store.toggle(todo, on: day) } label: {
+                                if todo.dates.isMultiple {
+                                    TodoProgressRing(progress: todo.progress, day: day, size: 13, animation: store.settings.completionAnimation(reduceMotion: reduceMotion))
+                                } else {
+                                    TodoStatusIcon(status: todo.status, animation: store.settings.completionAnimation(reduceMotion: reduceMotion))
+                                }
                             }.buttonStyle(.plain)
-                                .accessibilityLabel(L10n.string(complete ? "标记为未完成" : "标记为已完成"))
+                                .accessibilityLabel(todo.progress.action(on: day))
+                                .help(todo.progress.description(on: day))
+                                .contextMenu { TodoStatusMenuItems(item: todo) }
                                 .background {
                                     GeometryReader { geometry in
                                         Color.clear.preference(key: ScheduleStatusFrames.self,
@@ -642,44 +635,8 @@ struct DayTimelineView: View {
             .help(L10n.string("拖动调整时长"))
     }
 
-    private func advanceZoom() {
-        guard let target = zoomTarget, let anchor = magnificationAnchor else { return }
-        let next = !reduceMotion && store.settings.animates(.timelineZoom)
-            ? TimelineZoomPolicy.nextFrame(current: hourHeight, target: target) : target
-        applyZoom(to: next, keeping: anchor)
-        if next == target, magnificationBase == nil {
-            zoomTarget = nil
-            magnificationAnchor = nil
-            restoredScrollMinute = scrollOffset / max(pixelsPerMinute, 0.001)
-        }
-    }
-
     private var needsInteractionTicks: Bool {
         interaction != nil || externalActive || cancellation.isSuppressed
-    }
-
-    private var needsZoomTicks: Bool {
-        zoomTarget != nil && magnificationAnchor != nil
-    }
-
-    private func applyZoom(
-        to targetHourHeight: CGFloat,
-        keeping anchor: TimelineZoomAnchor
-    ) {
-        guard abs(targetHourHeight - hourHeight) > 0.001 else { return }
-        let targetOffset = TimelineZoomPolicy.scrollOffset(
-            keeping: anchor,
-            hourHeight: targetHourHeight,
-            viewportHeight: viewportHeight
-        )
-
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            hourHeight = targetHourHeight
-            scrollOffset = targetOffset
-            position.scrollTo(y: targetOffset)
-        }
     }
 
     private func selectSchedule(_ id: UUID) {
@@ -904,7 +861,8 @@ struct DayTimelineView: View {
             createRange = abs(movement) < 4
                 ? TimelineCreationPolicy.defaultRange(anchoredAt: start, duration: store.settings.defaultScheduleMinutes)
                 : TimelineCreationPolicy.range(from: origin, anchoredAt: start, to: minute,
-                    boundaries: creationBoundaries, pointsPerMinute: Double(pixelsPerMinute))
+                    boundaries: creationBoundaries, pointsPerMinute: Double(pixelsPerMinute),
+                    previousRange: createRange)
         }
     }
 
@@ -978,54 +936,6 @@ private struct TodayTimelineViewport: Equatable {
     var maximumOffset: CGFloat
 }
 
-struct TimelineControlScrollMonitor: NSViewRepresentable {
-    var zoom: (CGFloat, Bool) -> Void
-
-    func makeNSView(context: Context) -> ControlScrollView {
-        let view = ControlScrollView()
-        view.zoom = zoom
-        return view
-    }
-
-    func updateNSView(_ nsView: ControlScrollView, context: Context) {
-        nsView.zoom = zoom
-    }
-
-    static func dismantleNSView(_ nsView: ControlScrollView, coordinator: ()) {
-        nsView.stopMonitoring()
-    }
-
-    final class ControlScrollView: NSView {
-        var zoom: ((CGFloat, Bool) -> Void)?
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            updateMonitor()
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        private func updateMonitor() {
-            stopMonitoring()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, event.window === self.window,
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.control),
-                      self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
-                      abs(event.scrollingDeltaY) > 0.01 else { return event }
-                self.zoom?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas)
-                return nil
-            }
-        }
-
-        func stopMonitoring() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-        }
-    }
-}
-
 struct PlanningDropDelegate: DropDelegate {
     var isValidLocation: (CGPoint) -> Bool
     var enter: (CGPoint) -> Void
@@ -1071,6 +981,7 @@ private struct TodayTimelineDrawingVersion: Equatable, Sendable {
     var animatesCompletion: Bool
     var width: CGFloat
     var hourHeight: CGFloat
+    var zoomRange: ClosedRange<CGFloat>?
     var selectedID: UUID?
     var draftID: UUID
     var activeID: UUID?

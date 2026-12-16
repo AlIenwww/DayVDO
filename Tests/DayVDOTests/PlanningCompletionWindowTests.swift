@@ -6,9 +6,7 @@ import XCTest
 @MainActor
 final class PlanningCompletionWindowTests: XCTestCase {
     func testCheckboxRespondsBeforeDoubleClickTimeoutAndReturnsToPreviousStatus() async throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate()
+        _ = NSApplication.shared
         let day = LocalDay(.now)
         let task = TodoItem(title: "修改物理实验报告", dueDate: day.date(), priority: .high, status: .inProgress)
         let second = TodoItem(title: "整理参考文献", dueDate: day.date())
@@ -16,11 +14,11 @@ final class PlanningCompletionWindowTests: XCTestCase {
         let store = TodoStore(practiceSnapshot: .init(items: [task, second, third], projects: [], tags: [], settings: .init()))
         let host = NSHostingView(rootView: TodayView(editingItem: .constant(nil), selectedDay: .constant(day),
             hourHeight: .constant(90), timelineScrollMinute: .constant(nil)).environmentObject(store))
-        let window = NSWindow(contentRect: .init(x: 200, y: 200, width: 900, height: 520),
+        let window = DayVDOTestWindow(contentRect: .init(x: 200, y: 200, width: 900, height: 520),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         try await Task.sleep(for: .milliseconds(450))
         // Follow the same card from the first open row to the new completed section.

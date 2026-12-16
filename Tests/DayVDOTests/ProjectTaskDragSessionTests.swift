@@ -81,15 +81,13 @@ final class ProjectTaskDragSessionTests: XCTestCase {
     }
 
     func testFrameCoalescingFlushAndCancelInNativeWindow() async throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+        _ = NSApplication.shared
+        let window = DayVDOTestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let anchor = NSView(frame: window.contentView!.bounds)
         window.contentView = anchor
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.close() }
         let ids = (0..<6).map { _ in UUID() }
         let drag = ProjectTaskDragSession()
@@ -136,9 +134,9 @@ final class ProjectTaskDragSessionTests: XCTestCase {
         for item in items { store.upsert(item) }
         let drag = ProjectTaskDragSession()
         let host = NSHostingView(rootView: LiveProjectHarness(project: project, drag: drag).environmentObject(store))
-        let window = NSWindow(contentRect: CGRect(x: 20, y: 20, width: 800, height: 400),
+        let window = DayVDOTestWindow(contentRect: CGRect(x: 20, y: 20, width: 800, height: 400),
             styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.presentForTesting()
         defer { drag.cancel(animation: nil); window.contentView = nil; window.close() }
         await settle(host)
         let targets = descendants(host).filter { !$0.registeredDraggedTypes.isEmpty }

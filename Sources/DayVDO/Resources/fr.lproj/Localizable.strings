@@ -227,7 +227,7 @@
 
 "删除安排" = "Supprimer les créneaux";
 
-"原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理新日期范围之外的安排，范围内的安排继续关联此待办。部分超出范围的跨日安排将整段处理。" = "Anciennes dates : %@\nNouvelles dates : %@\n%lld créneaux nécessitent une décision.\n\nSeuls les créneaux en dehors de la nouvelle période seront concernés. Ceux situés dans la période resteront liés à cette tâche. Les créneaux passant minuit et partiellement hors de la période seront traités dans leur intégralité.";
+"原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理落在未选日期的安排。跨日安排只要有一部分落在未选日期，就会整段处理。" = "Anciennes dates : %@\nNouvelles dates : %@\nCréneaux concernés : %lld\n\nSeuls les créneaux des jours non sélectionnés sont concernés. Un créneau à cheval sur deux jours est traité en entier si l’un des jours est exclu.";
 
 "全部日期" = "Toutes les dates";
 "明天" = "Demain";
@@ -364,7 +364,7 @@
 "在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。" = "Dans la vue Semaine du calendrier, double-cliquez sur un espace vide à l’intérieur du créneau que vous venez de créer pour le modifier.";
 "在总待办找到这件事，点它左边的圆圈。" = "Dans Toutes les tâches, cliquez sur le cercle à côté de cette tâche.";
 "练习完成" = "Exercice terminé";
-"编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。" = "Modifiez la tâche. Choisissez deux dates différentes et une durée estimée de 30 minutes.";
+"编辑示例待办，选中至少两天，预计时长填 30 分钟。" = "Modifiez la tâche d’exemple. Sélectionnez au moins deux jours et indiquez une durée de 30 minutes.";
 "到日历的月视图，查看刚设置的日期范围。" = "Ouvrez la vue Mois du calendrier pour voir la période choisie.";
 "拖动时间块的中间，换一个开始时间。也可以选「编辑安排」。" = "Déplacez le centre du créneau pour changer son début ou modifiez ses horaires.";
 "拖动时间块的下边缘，改变时长。也可以编辑结束时间。" = "Faites glisser le bord inférieur pour changer la durée ou modifiez l’heure de fin.";
@@ -455,3 +455,13 @@
 "下一项安排" = "À suivre";
 "今天暂无待处理事项" = "Rien de prévu pour le reste de la journée";
 "打开 DayVDO" = "Ouvrir DayVDO";
+"共 %lld 天" = "%lld jours";
+"标记当天已做" = "Marquer ce jour comme fait";
+"取消当天已做" = "Annuler pour ce jour";
+"当天已做" = "Fait ce jour";
+"已做 %lld/%lld 天" = "%lld/%lld jours effectués";
+"移除当天" = "Retirer ce jour";
+"删除整个待办" = "Supprimer toute la tâche";
+"共 1 天" = "1 jour";
+"完成整个待办" = "Terminer toute la tâche";
+"重置进度" = "Réinitialiser la progression";

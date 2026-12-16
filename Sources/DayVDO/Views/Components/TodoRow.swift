@@ -27,6 +27,7 @@ struct TodoRow: View {
     var showsOverdue = false
     var presentation: TodoRowPresentation = .standard
     var animatesCalendarStatus = false
+    var day: LocalDay?
     let onEdit: () -> Void
 
     var body: some View {
@@ -44,10 +45,12 @@ struct TodoRow: View {
             }
 
             Button {
-                _ = store.toggle(item)
+                _ = store.toggle(item, on: day)
             } label: {
                 Group {
-                    if animatesCalendarStatus {
+                    if item.dates.isMultiple {
+                        TodoProgressRing(progress: item.progress, day: day, size: 16, animation: statusAnimation)
+                    } else if animatesCalendarStatus {
                         CalendarTaskStatusIcon(status: item.status, animates: statusAnimation != nil)
                             .animation(statusAnimation, value: item.status)
                     } else {
@@ -62,7 +65,8 @@ struct TodoRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!store.canModify)
-            .accessibilityLabel(L10n.string(item.isCompleted ? "标记为未完成" : "标记为已完成"))
+            .accessibilityLabel(item.progress.action(on: day))
+            .help(item.progress.description(on: day))
             .contextMenu { TodoStatusMenuItems(item: item) }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -129,12 +133,12 @@ struct TodoRow: View {
         .accessibilityElement(children: .contain)
         .guideTarget(.row(item.id))
         .accessibilityLabel(item.title)
-        .accessibilityValue(L10n.string(item.status.title))
+        .accessibilityValue(item.progress.description(on: day))
         .accessibilityAction(named: L10n.string("编辑"), onEdit)
         .accessibilityAction(
-            named: L10n.string(item.isCompleted ? "标记为未完成" : "标记为已完成")
+            named: item.progress.action(on: day)
         ) {
-            _ = store.toggle(item)
+            _ = store.toggle(item, on: day)
         }
         .accessibilityAction(named: L10n.string("标记为未开始")) {
             _ = store.setStatus(.notStarted, for: item)
@@ -242,24 +246,7 @@ struct TodoRow: View {
     }
 
     private var dateRangeMetadata: some View {
-        let start = item.startDay?.date()
-        let deadline = item.dueDay?.date()
-        let text: String
-        if let start, let deadline, item.startDay != item.dueDay {
-            let startText = start.formatted(
-                .dateTime.year().month(.abbreviated).day().locale(L10n.locale)
-            )
-            let endText = deadline.formatted(
-                .dateTime.year().month(.abbreviated).day().locale(L10n.locale)
-            )
-            text = "\(startText) – \(endText)"
-        } else if let date = start ?? deadline {
-            text = date.formatted(
-                .dateTime.year().month(.abbreviated).day().locale(L10n.locale)
-            )
-        } else {
-            text = ""
-        }
+        let text = item.dates.summary()
         return Label(
             text,
             systemImage: "calendar"

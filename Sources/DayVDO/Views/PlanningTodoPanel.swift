@@ -6,6 +6,7 @@ struct PlanningTodoViewport: NSViewRepresentable {
     var panel: PlanningTodoPanel
     var isDropTarget: Bool
     var castsShadow: Bool
+    var zooming = false
 
     func makeNSView(context: Context) -> AnchorView {
         let anchor = AnchorView()
@@ -14,6 +15,9 @@ struct PlanningTodoViewport: NSViewRepresentable {
     }
 
     func updateNSView(_ anchor: AnchorView, context: Context) {
+        // Changing the hour scale does not affect the list. Its native frame
+        // continues following the clip, and the next idle update refreshes it.
+        guard !zooming || anchor.content == nil else { return }
         anchor.content = { topInset in
             AnyView(panel
                 .contentMargins(.top, topInset, for: .scrollContent)
@@ -220,7 +224,8 @@ struct PlanningTodoPanel: View {
     }
 
     private func toggle(_ item: TodoItem) {
-        guard store.toggle(item), movement != nil else { return }
+        guard store.toggle(item, on: day), movement != nil,
+              store.item(withID: item.id)?.isCompleted != item.isCompleted else { return }
         movingID = item.id
     }
 
@@ -506,7 +511,7 @@ private struct PlanningTodoRow: View {
         }
         .allowAppTerminationDuringDialog()
         .accessibilityElement(children: .contain)
-        .accessibilityValue(L10n.string(item.status.title))
+        .accessibilityValue(item.progress.description(on: day))
         .accessibilityAction(named: L10n.string("标记为未开始")) {
             _ = store.setStatus(.notStarted, for: item)
         }
@@ -539,21 +544,26 @@ private struct PlanningTodoRow: View {
                                                   for: .completion, reduceMotion: reduceMotion)
         return Button { toggle(item) } label: {
             ZStack {
-                Image(systemName: previous.symbolName)
-                    .foregroundStyle(previous.color)
-                    .scaleEffect(status == .completed ? 0.7 : 1)
-                    .opacity(status == .completed ? 0 : 1)
-                Image(systemName: TodoItem.Status.completed.symbolName)
-                    .foregroundStyle(Color.accentColor)
-                    .scaleEffect(status == .completed ? 1 : 0.55)
-                    .opacity(status == .completed ? 1 : 0)
+                if item.dates.isMultiple {
+                    TodoProgressRing(progress: item.progress, day: day, size: 15, animation: feedback)
+                } else {
+                    Image(systemName: previous.symbolName)
+                        .foregroundStyle(previous.color)
+                        .scaleEffect(status == .completed ? 0.7 : 1)
+                        .opacity(status == .completed ? 0 : 1)
+                    Image(systemName: TodoItem.Status.completed.symbolName)
+                        .foregroundStyle(Color.accentColor)
+                        .scaleEffect(status == .completed ? 1 : 0.55)
+                        .opacity(status == .completed ? 1 : 0)
+                }
             }
             .animation(feedback, value: status)
             .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(L10n.string(item.isCompleted ? "标记为未完成" : "标记为已完成"))
+        .accessibilityLabel(item.progress.action(on: day))
+        .help(item.progress.description(on: day))
         .contextMenu { TodoStatusMenuItems(item: item) }
     }
 

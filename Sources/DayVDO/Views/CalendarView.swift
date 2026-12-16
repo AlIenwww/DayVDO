@@ -13,7 +13,6 @@ struct CalendarView: View {
     @Binding var currentMonth: Date
     @AppStorage("calendarDisplayMode") private var storedDisplayMode = CalendarDisplayMode.month.rawValue
     @StateObject private var selection = CalendarTodoSelection()
-    @State private var dateChange: TodoStore.DateChangeConfirmation?
     let weekPosition: CalendarWeekViewportPosition
     @State private var navigationRequest: CalendarNavigationRequest?
     @State private var visibleWeekFirstDay: LocalDay?
@@ -147,7 +146,7 @@ struct CalendarView: View {
                 Button(L10n.string("取消"), role: .cancel) { selection.pendingDelete = nil }
             } message: { Text(L10n.string("删除后可以从“编辑”菜单撤销。")) }
         .allowAppTerminationDuringDialog()
-        .dateChangeConfirmation($dateChange) { _ in }
+        .dateChangeConfirmation($selection.dateChange) { _ in selection.selectedID = nil }
         .onChange(of: displayMode) { _, _ in
             requestedWeekFirstDay = nil
             visibleWeekFirstDay = nil
@@ -353,7 +352,7 @@ struct CalendarView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(items.map(\.id), id: \.self) { id in
-                    CalendarDetailTodoRow(id: id) { editingItem = $0 }
+                    CalendarDetailTodoRow(id: id, day: LocalDay(selectedDate)) { editingItem = $0 }
                 }
                 .listStyle(.inset)
                 .id(LocalDay(selectedDate, timeZone: calendar.timeZone))
@@ -379,10 +378,7 @@ struct CalendarView: View {
     }
 
     private func changeTodo(_ proposed: TodoItem) {
-        guard var latest = store.item(withID: proposed.id) else { return }
-        latest.startDay = proposed.startDay; latest.dueDay = proposed.dueDay
-        if let request = store.dateChangeConfirmation(for: latest) { dateChange = request }
-        else { _ = store.upsert(latest) }
+        selection.applyDates(proposed, store: store)
     }
 
     private func navigate(to date: Date) {
@@ -413,11 +409,12 @@ struct CalendarView: View {
 private struct CalendarDetailTodoRow: View {
     @EnvironmentObject private var store: TodoStore
     let id: UUID
+    let day: LocalDay
     let edit: (TodoItem) -> Void
 
     var body: some View {
         if let item = store.item(withID: id) {
-            TodoRow(item: item, showsDate: false, animatesCalendarStatus: true) {
+            TodoRow(item: item, showsDate: false, animatesCalendarStatus: true, day: day) {
                 if let latest = store.item(withID: id) {
                     edit(latest)
                 }
@@ -443,7 +440,7 @@ private struct CalendarTimeline: View {
     private static let visibleWeekCount = 6
     static let minimumViewportHeight = CGFloat(visibleWeekCount) * CalendarDateWeekRow.dateHeaderHeight
     private static let centerIndex = 12
-    private static let cacheEdgeBuffer = 10
+    private static let cacheEdgeBuffer = bufferWeeks
     private static let virtualEdgeBuffer = 52
     // Keep enough runway for gestures before the idle rebase without
     // constructing years of unnecessary virtual rows.
@@ -468,7 +465,12 @@ private struct CalendarTimeline: View {
     @Namespace private var dragPositions
 
     @State private var timelineAnchorWeek: Date
-    @State private var loadedWeekRange = 0...(Self.visibleWeekCount - 1)
+    @State private var loadedWeekRange = Self.initialLoadedWeekRange
+    // Lay out one adjacent month on either side ahead of time. The virtual
+    // document keeps its full height while the small set of live weeks moves.
+    private static let bufferWeeks = 5
+    private static let initialRows = -bufferWeeks...(visibleWeekCount + bufferWeeks - 1)
+    @State private var renderedWeeks = Self.initialRows
     // Every week has the same height. Pixel positioning avoids resolving all
     // virtual rows as scroll targets whenever the month view is recreated.
     @State private var position = ScrollPosition()
@@ -476,7 +478,6 @@ private struct CalendarTimeline: View {
     @State private var scrollState: CalendarTimelineScrollState
     @State private var navigationOffset: CGFloat = 0
     @State private var navigationOpacity = 1.0
-    @State private var gestureTracker = CalendarGestureTracker()
 
     init(
         calendar: Calendar,
@@ -525,60 +526,62 @@ private struct CalendarTimeline: View {
             let snapshot = currentSnapshot
 
             ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(Self.virtualWeekRange, id: \.self) { weekOffset in
-                        Group {
-                            if loadedWeekRange.contains(weekOffset) {
-                                CalendarDateWeekRow(
-                                    interaction: dateInteraction,
-                                    week: LocalDay(week(at: weekOffset), timeZone: calendar.timeZone),
-                                    selected: LocalDay(selectedDate, timeZone: calendar.timeZone),
-                                    month: calendar.component(.month, from: displayedMonth),
-                                    items: snapshot?.items(inWeek: LocalDay(week(at: weekOffset), timeZone: calendar.timeZone)) ?? [],
-                                    visibility: visibility,
-                                    preparedLayout: snapshot?.dateLayoutsByWeek[LocalDay(week(at: weekOffset), timeZone: calendar.timeZone)],
-                                    dragPositions: dragPositions,
-                                    select: { onSelectDate($0.date()) }, showMore: showMore,
-                                    edit: editTodo
-                                )
-                            } else {
-                                Color.clear.accessibilityHidden(true)
-                            }
-                        }
+                VStack(spacing: 0) {
+                    ForEach(renderedWeeks, id: \.self) { weekOffset in
+                        let day = LocalDay(week(at: weekOffset), timeZone: calendar.timeZone)
+                        CalendarDateWeekRow(
+                            interaction: dateInteraction,
+                            week: day,
+                            selected: LocalDay(selectedDate, timeZone: calendar.timeZone),
+                            month: calendar.component(.month, from: displayedMonth),
+                            items: snapshot?.items(inWeek: day) ?? [],
+                            visibility: visibility,
+                            preparedLayout: snapshot?.dateLayoutsByWeek[day],
+                            dragPositions: dragPositions,
+                            select: { onSelectDate($0.date()) }, showMore: showMore,
+                            edit: editTodo
+                        )
                         .frame(height: rowHeight)
                     }
                 }
+                // Putting the mouse responder inside the moving content keeps
+                // hit targets in card coordinates without a per-pixel rebuild.
+                .coordinateSpace(name: "calendarDateViewport")
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { dateInteraction.viewport = $0 }
+                .onPreferenceChange(CalendarWeekFrames.self) { dateInteraction.frames = $0 }
+                .onPreferenceChange(CalendarDateHitRegions.self) { regions in
+                    dateInteraction.hitRegions = regions.keys.sorted().flatMap { regions[$0] ?? [] }
+                }
+                .overlay {
+                    CalendarDateInput(interaction: dateInteraction, store: store,
+                        select: { onSelectDate($0.date()) }, showMore: showMore,
+                        create: createTodo, change: changeTodo, edit: editTodo)
+                }
+                .padding(.top, CGFloat(renderedWeeks.lowerBound - Self.virtualWeekRange.lowerBound) * rowHeight)
+                .frame(height: CGFloat(Self.virtualWeekRange.count) * rowHeight, alignment: .top)
                 .padding(.horizontal, 12)
-                .background(CalendarScrollIndicatorHider())
+                .background {
+                    CalendarMonthScrollBridge(
+                        state: scrollState,
+                        targets: CalendarMonthTargets(calendar: calendar, timelineAnchorWeek: timelineAnchorWeek,
+                            virtualWeekRange: Self.virtualWeekRange, visibleWeekCount: Self.visibleWeekCount),
+                        rowHeight: rowHeight,
+                        enabled: dateInteraction.drag == nil && !dateInteraction.suppressed,
+                        animated: !reduceMotion && store.settings.animates(.calendarScroll),
+                        released: prepareForRelease,
+                        settled: finishScrolling
+                    )
+                }
             }
             .scrollClipDisabled()
             .scrollDisabled(dateInteraction.drag != nil || dateInteraction.suppressed)
-            .onPreferenceChange(CalendarWeekFrames.self) { dateInteraction.frames = $0 }
-            .onAppear { dateInteraction.viewport = geometry.size }
-            .onChange(of: geometry.size) { _, size in if dateInteraction.drag != nil { dateInteraction.cancel() }; dateInteraction.viewport = size }
-            .onPreferenceChange(CalendarDateHitRegions.self) { regions in
-                let updated = regions.keys.sorted().flatMap { regions[$0] ?? [] }
-                if dateInteraction.hitRegions != updated { dateInteraction.hitRegions = updated }
-            }
-            .overlay {
-                CalendarDateInput(interaction: dateInteraction, store: store,
-                    select: { onSelectDate($0.date()) }, showMore: showMore,
-                    create: createTodo, change: changeTodo, edit: editTodo)
+            .onChange(of: geometry.size) { _, _ in
+                if dateInteraction.drag != nil { dateInteraction.cancel() }
             }
             .scrollPosition($position)
             .defaultScrollAnchor(UnitPoint(x: 0, y: CalendarScrollPolicy.initialWeekAnchor(
                 range: Self.virtualWeekRange, visibleCount: Self.visibleWeekCount
             )), for: .initialOffset)
-            .scrollTargetBehavior(
-                CalendarScrollTargetBehavior(
-                    calendar: calendar,
-                    timelineAnchorWeek: timelineAnchorWeek,
-                    virtualWeekRange: Self.virtualWeekRange,
-                    visibleWeekCount: Self.visibleWeekCount,
-                    animatesSnap: !reduceMotion && store.settings.animates(.calendarScroll),
-                    tracker: gestureTracker
-                )
-            )
             .scrollIndicators(.hidden)
             .offset(y: navigationOffset)
             .opacity(navigationOpacity)
@@ -605,60 +608,10 @@ private struct CalendarTimeline: View {
                 }
                 viewportGeometryChanged(viewport)
             }
-            .onScrollPhaseChange { oldPhase, newPhase, context in
-                let currentRowHeight = max(
-                    1,
-                    context.geometry.containerSize.height / CGFloat(Self.visibleWeekCount)
-                )
-                var rowPosition = CGFloat(Self.virtualWeekRange.lowerBound)
-                    + (context.geometry.contentOffset.y + context.geometry.contentInsets.top) / currentRowHeight
-
-                if let resizeAnchor = scrollState.viewportResizeAnchorRow {
-                    guard newPhase == .interacting else { return }
-                    scrollState.viewportResizeAnchorRow = nil
-                    rowPosition = CGFloat(resizeAnchor)
-                    scrollState.latestWeekOffset = rowPosition
-                }
-
-                if newPhase == .interacting, oldPhase != .interacting {
-                    scrollState.lastMovementDirection = nil
-                    refreshLoadedWeeks(around: rowPosition, direction: nil, force: true)
-                    gestureTracker.begin(at: rowPosition)
-                }
-                if oldPhase == .interacting, newPhase != .interacting {
-                    let velocityInWeeks = (context.velocity?.dy ?? 0) / currentRowHeight
-                    let projectedRow = rowPosition + max(
-                        -CGFloat(CalendarScrollPolicy.maximumPredictiveDistance),
-                        min(
-                            CGFloat(CalendarScrollPolicy.maximumPredictiveDistance),
-                            velocityInWeeks * 0.22
-                        )
-                    )
-                    refreshLoadedWeeks(
-                        around: rowPosition,
-                        direction: CalendarScrollDirection(
-                            signedMovement: projectedRow - rowPosition
-                        ),
-                        predictedRow: projectedRow,
-                        force: true
-                    )
-                    gestureTracker.release(
-                        at: rowPosition,
-                        systemVelocity: velocityInWeeks
-                    )
-                }
-                if newPhase == .animating {
-                    gestureTracker.cancelForProgrammaticScroll()
-                }
-                if newPhase == .idle {
-                    if let snapRow = gestureTracker.pendingSnapRow {
-                        var transaction = Transaction(animation: nil)
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) { scroll(to: snapRow) }
-                        rowPosition = CGFloat(snapRow)
-                    }
-                    gestureTracker.finish()
-                    rebaseVirtualTimelineIfNeeded(at: rowPosition)
+            .onScrollPhaseChange { _, phase in
+                // Programmatic navigation still uses SwiftUI's scroll position.
+                if phase == .idle, scrollState.input?.isMoving != true {
+                    finishScrolling(at: scrollState.latestWeekOffset)
                 }
             }
             .onChange(of: navigationRequest?.id) { _, _ in
@@ -678,8 +631,23 @@ private struct CalendarTimeline: View {
                 prepareSnapshot()
             }
         }
-        .coordinateSpace(name: "calendarDateViewport")
-        .onDisappear { dateInteraction.release() }
+        .onDisappear {
+            scrollState.input?.cancel()
+            dateInteraction.release()
+        }
+    }
+
+    private func prepareForRelease(_ snapshot: CalendarGestureSnapshot) {
+        let limit = CGFloat(CalendarScrollPolicy.maximumPredictiveDistance)
+        let movement = min(limit, max(-limit, snapshot.releaseVelocityInWeeksPerSecond * 0.22))
+        refreshLoadedWeeks(around: snapshot.currentRow, direction: CalendarScrollDirection(signedMovement: movement),
+                           predictedRow: snapshot.currentRow + movement)
+    }
+
+    private func finishScrolling(at row: CGFloat) {
+        reportVisibleMonth(at: row)
+        updateRenderedWeeks(around: row, settled: true)
+        rebaseVirtualTimelineIfNeeded(at: row)
     }
 
     private func viewportGeometryChanged(
@@ -725,7 +693,7 @@ private struct CalendarTimeline: View {
         // the new row height. Converting that transient pair into a week index can
         // move the 30-week cache away from the visible content and leave a blank
         // calendar. Keep the last stable week anchored until layout catches up.
-        gestureTracker.cancelForProgrammaticScroll()
+        scrollState.input?.cancel()
         scrollState.lastMovementDirection = nil
         refreshLoadedWeeks(
             around: CGFloat(preservedRow),
@@ -751,9 +719,8 @@ private struct CalendarTimeline: View {
         let direction = CalendarScrollDirection(
             signedMovement: rowPosition - scrollState.latestWeekOffset
         ) ?? scrollState.lastMovementDirection
-        // Initial anchors measure the virtual content before drawing. Keep
-        // offscreen date rows cheap until the first user scroll starts.
         if !isInitialPosition {
+            updateRenderedWeeks(around: rowPosition)
             refreshLoadedWeeks(around: rowPosition, direction: direction)
         }
 
@@ -767,8 +734,13 @@ private struct CalendarTimeline: View {
             week(at: clampedTopRow(Int(rowPosition.rounded()))),
             timeZone: calendar.timeZone
         )
-        gestureTracker.update(to: rowPosition)
 
+        // Changing the month restyles every loaded date. Keep the prepared
+        // rows intact through the snap, then publish the final month once.
+        if scrollState.input?.snapping != true { reportVisibleMonth(at: rowPosition) }
+    }
+
+    private func reportVisibleMonth(at rowPosition: CGFloat) {
         let centerDayOffset = Int(((rowPosition + 3) * 7).rounded())
         guard let centerDate = calendar.date(
             byAdding: .day,
@@ -782,6 +754,19 @@ private struct CalendarTimeline: View {
 
         scrollState.lastReportedMonth = month
         onVisibleMonthChange(month)
+    }
+
+    private func updateRenderedWeeks(around row: CGFloat, settled: Bool = false) {
+        guard row.isFinite else { return }
+        let top = settled ? Int(row.rounded()) : Int(floor(row))
+        let bottom = Int(ceil(row)) + Self.visibleWeekCount - 1
+        guard settled || top < renderedWeeks.lowerBound || bottom > renderedWeeks.upperBound else { return }
+        let range = CalendarScrollPolicy.cacheWindow(around: top, direction: nil,
+            cacheCount: Self.initialRows.count, visibleCount: Self.visibleWeekCount, limits: Self.virtualWeekRange)
+        guard range != renderedWeeks else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { renderedWeeks = range }
     }
 
     private func refreshLoadedWeeks(
@@ -808,7 +793,15 @@ private struct CalendarTimeline: View {
                 <= Self.cacheEdgeBuffer
                 || visibleTop - loadedWeekRange.lowerBound <= Self.cacheEdgeBuffer
         }
-        guard force || cacheMiss || approachesEdge else { return }
+        // Do not replace the prepared window during a flick if it already
+        // covers the route and the neighboring rows that will be displayed.
+        let predictionMiss = predictedRow.map { predicted in
+            let top = Int(floor(predicted))
+            let bottom = Int(ceil(predicted)) + Self.visibleWeekCount - 1
+            return top - Self.bufferWeeks < loadedWeekRange.lowerBound
+                || bottom + Self.bufferWeeks > loadedWeekRange.upperBound
+        } ?? false
+        guard force || cacheMiss || approachesEdge || predictionMiss else { return }
 
         let newRange: ClosedRange<Int>
         if let predictedRow, predictedRow.isFinite {
@@ -854,6 +847,7 @@ private struct CalendarTimeline: View {
         withTransaction(transaction) {
             timelineAnchorWeek = visibleWeek
             loadedWeekRange = Self.initialLoadedWeekRange
+            renderedWeeks = Self.initialRows
             scroll(to: 0)
             scrollState.latestWeekOffset = 0
             scrollState.lastMovementDirection = nil
@@ -868,7 +862,7 @@ private struct CalendarTimeline: View {
     private func navigate(to date: Date) {
         guard let targetWeek = monthAnchorWeek(for: date) else { return }
         scrollState.viewportResizeAnchorRow = nil
-        gestureTracker.cancelForProgrammaticScroll()
+        scrollState.input?.cancel()
         scrollState.lastMovementDirection = nil
 
         let targetIndex = index(of: targetWeek)
@@ -911,6 +905,7 @@ private struct CalendarTimeline: View {
             onVisibleMonthChange(scrollState.lastReportedMonth)
             session.topWeek = LocalDay(targetWeek, timeZone: calendar.timeZone)
             loadedWeekRange = Self.initialLoadedWeekRange
+            renderedWeeks = Self.initialRows
             scroll(to: 0)
             scrollState.latestWeekOffset = 0
             scrollState.lastMovementDirection = nil
@@ -965,8 +960,7 @@ private struct CalendarTimeline: View {
     }
 
     private var snapshotRequest: CalendarWindowRequest? {
-        let cacheRange = loadedWeekRange.count < Self.weekCount
-            ? Self.initialLoadedWeekRange : loadedWeekRange
+        let cacheRange = loadedWeekRange
         let firstDate = week(at: cacheRange.lowerBound)
         guard let lastDate = calendar.date(
             byAdding: .day,
@@ -993,6 +987,7 @@ private struct CalendarTimeline: View {
 /// Keep per-pixel scroll bookkeeping out of SwiftUI's view dependencies.
 /// Only the loaded range and visible month publish actual content changes.
 private final class CalendarTimelineScrollState {
+    weak var input: CalendarMonthScrollInput?
     var latestWeekOffset: CGFloat = 0
     var lastMovementDirection: CalendarScrollDirection?
     var hasEstablishedInitialPosition = false
@@ -1012,149 +1007,31 @@ private struct CalendarViewportGeometry: Equatable {
     let topInset: CGFloat
 }
 
-private final class CalendarGestureTracker {
-    private struct Sample {
-        let timestamp: TimeInterval
-        let rowPosition: CGFloat
-    }
-
-    private var generation = 0
-    private var consumedGeneration = -1
-    private(set) var isTracking = false
-    private var startTimestamp: TimeInterval = 0
-    private var startRow: CGFloat = 0
-    private var latestRow: CGFloat = 0
-    private var samples: [Sample] = []
-    var pendingSnapRow: Int?
-    private var releasedSystemVelocity: CGFloat?
-
-    func begin(at rowPosition: CGFloat) {
-        pendingSnapRow = nil
-        generation &+= 1
-        isTracking = true
-        startTimestamp = ProcessInfo.processInfo.systemUptime
-        startRow = rowPosition
-        latestRow = rowPosition
-        releasedSystemVelocity = nil
-        samples = [Sample(timestamp: startTimestamp, rowPosition: rowPosition)]
-    }
-
-    func update(to rowPosition: CGFloat) {
-        guard isTracking, rowPosition.isFinite else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        latestRow = rowPosition
-        samples.append(Sample(timestamp: now, rowPosition: rowPosition))
-        trimSamples(relativeTo: now)
-    }
-
-    func release(at rowPosition: CGFloat, systemVelocity: CGFloat) {
-        guard isTracking else { return }
-        update(to: rowPosition)
-        releasedSystemVelocity = systemVelocity
-    }
-
-    func consumeSnapshot(fallbackSystemVelocity: CGFloat) -> CalendarGestureSnapshot? {
-        guard isTracking, consumedGeneration != generation else { return nil }
-        consumedGeneration = generation
-
-        let now = ProcessInfo.processInfo.systemUptime
-        trimSamples(relativeTo: now)
-        let measuredVelocity: CGFloat
-        if let first = samples.first,
-           let last = samples.last,
-           last.timestamp - first.timestamp >= 0.008 {
-            measuredVelocity = (last.rowPosition - first.rowPosition)
-                / CGFloat(last.timestamp - first.timestamp)
-        } else {
-            measuredVelocity = 0
-        }
-        let systemVelocity = releasedSystemVelocity ?? fallbackSystemVelocity
-        let releaseVelocity = abs(measuredVelocity) >= 0.01 ? measuredVelocity : systemVelocity
-
-        return CalendarGestureSnapshot(
-            startRow: startRow,
-            currentRow: latestRow,
-            duration: max(0, now - startTimestamp),
-            releaseVelocityInWeeksPerSecond: releaseVelocity,
-            usesPreciseDeltas: true
-        )
-    }
-
-    func cancelForProgrammaticScroll() {
-        pendingSnapRow = nil
-        isTracking = false
-        consumedGeneration = generation
-        samples.removeAll(keepingCapacity: true)
-        releasedSystemVelocity = nil
-    }
-
-    func finish() {
-        pendingSnapRow = nil
-        isTracking = false
-        samples.removeAll(keepingCapacity: true)
-        releasedSystemVelocity = nil
-    }
-
-    private func trimSamples(relativeTo timestamp: TimeInterval) {
-        let cutoff = timestamp - CalendarScrollPolicy.velocitySampleWindow
-        while samples.count > 2, samples[1].timestamp < cutoff {
-            samples.removeFirst()
-        }
-    }
-}
-
-private struct CalendarScrollTargetBehavior: ScrollTargetBehavior {
+private struct CalendarMonthTargets {
     let calendar: Calendar
     let timelineAnchorWeek: Date
     let virtualWeekRange: ClosedRange<Int>
     let visibleWeekCount: Int
-    let animatesSnap: Bool
-    let tracker: CalendarGestureTracker
 
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let rowHeight = context.containerSize.height / CGFloat(visibleWeekCount)
-        guard rowHeight > 0, rowHeight.isFinite else { return }
-
-        let proposedRow = CGFloat(virtualWeekRange.lowerBound) + target.rect.minY / rowHeight
-        let snapshot = tracker.consumeSnapshot(fallbackSystemVelocity: context.velocity.dy / rowHeight)
-        let row = clampedTopRow(snapRow(for: proposedRow, snapshot: snapshot))
-        let isGesture = tracker.isTracking || context.velocity.dy != 0
-        if animatesSnap || !isGesture {
-            target.rect.origin.y = contentOffset(for: row) * rowHeight
-        } else if snapshot != nil || tracker.pendingSnapRow == nil {
-            // Let native momentum end at its natural position. Apply the same
-            // week/month target without an animated correction when scrolling ends.
-            tracker.pendingSnapRow = row
-        }
-    }
-
-    private func snapRow(for proposedRow: CGFloat, snapshot: CalendarGestureSnapshot?) -> Int {
-        guard let snapshot else {
-            // Coarse mouse wheels don't always create a SwiftUI interaction phase.
-            return CalendarScrollPolicy.nearestWeekIndex(
-                for: proposedRow,
-                direction: nil
-            )
-        }
-
+    func snapRow(for snapshot: CalendarGestureSnapshot, afterMomentum row: CGFloat) -> Int {
         let decision = CalendarScrollPolicy.destination(for: snapshot)
-        let adjacentMonthIndex: Int?
-        if case let .adjacentMonth(direction: direction) = decision {
-            adjacentMonthIndex = adjacentMonthRow(
-                from: snapshot.startRow,
-                direction: direction
-            )
+        let adjacent: Int?
+        if case let .adjacentMonth(direction) = decision {
+            adjacent = adjacentMonthRow(from: snapshot.startRow, direction: direction)
         } else {
-            adjacentMonthIndex = nil
+            adjacent = nil
         }
-        let monthCandidates = candidateMonthRows(near: proposedRow)
-        return CalendarScrollPolicy.targetIndex(
-            for: decision,
-            currentRow: snapshot.currentRow,
-            proposedMomentumRow: proposedRow,
-            adjacentMonthIndex: adjacentMonthIndex,
-            monthCandidates: monthCandidates
+        let candidates: [Int]
+        if case .momentumMonth = decision {
+            candidates = candidateMonthRows(near: row)
+        } else {
+            candidates = []
+        }
+        let target = CalendarScrollPolicy.targetIndex(
+            for: decision, currentRow: snapshot.currentRow, proposedMomentumRow: row,
+            adjacentMonthIndex: adjacent, monthCandidates: candidates
         )
+        return min(max(target, virtualWeekRange.lowerBound), virtualWeekRange.upperBound - visibleWeekCount + 1)
     }
 
     private func adjacentMonthRow(
@@ -1203,51 +1080,191 @@ private struct CalendarScrollTargetBehavior: ScrollTargetBehavior {
         ).first else { return nil }
         return CalendarScrollPolicy.weekOffset(from: timelineAnchorWeek, to: anchor, calendar: calendar)
     }
-
-    private func clampedTopRow(_ row: Int) -> Int {
-        let maximumTopRow = virtualWeekRange.upperBound - visibleWeekCount + 1
-        return min(max(row, virtualWeekRange.lowerBound), maximumTopRow)
-    }
-
-    private func contentOffset(for logicalRow: Int) -> CGFloat {
-        CGFloat(logicalRow - virtualWeekRange.lowerBound)
-    }
 }
 
-private struct CalendarScrollIndicatorHider: NSViewRepresentable {
-    func makeNSView(context: Context) -> ScrollIndicatorProbeView {
-        ScrollIndicatorProbeView()
-    }
+private struct CalendarMonthScrollBridge: NSViewRepresentable {
+    let state: CalendarTimelineScrollState
+    let targets: CalendarMonthTargets
+    let rowHeight: CGFloat
+    let enabled: Bool
+    let animated: Bool
+    let released: (CalendarGestureSnapshot) -> Void
+    let settled: (CGFloat) -> Void
 
-    func updateNSView(_ nsView: ScrollIndicatorProbeView, context: Context) {
-        nsView.hideEnclosingScroller()
+    func makeNSView(context: Context) -> CalendarMonthScrollInput { CalendarMonthScrollInput() }
+    func updateNSView(_ view: CalendarMonthScrollInput, context: Context) {
+        state.input = view
+        view.configure(self)
     }
+    static func dismantleNSView(_ view: CalendarMonthScrollInput, coordinator: ()) { view.stop() }
 }
 
-private final class ScrollIndicatorProbeView: NSView {
-    override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        hideEnclosingScroller()
-    }
+/// Own the entire vertical gesture. On macOS a SwiftUI scroll target can be
+/// applied in one step on release, even when it is several weeks away.
+final class CalendarMonthScrollInput: NSView {
+    private var config: CalendarMonthScrollBridge?
+    private let animator = CalendarNativeScrollAnimator()
+    private var monitor: Any?
+    private var fallback: Timer?
+    private var start: (row: CGFloat, time: TimeInterval)?
+    private var samples: [(row: CGFloat, time: TimeInterval)] = []
+    private var momentum: CalendarGestureSnapshot?
+    private(set) var snapping = false
+    var isMoving: Bool { start != nil || momentum != nil || snapping }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        hideEnclosingScroller()
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    func hideEnclosingScroller() {
-        var ancestor = superview
-        while let view = ancestor {
-            if let scrollView = view as? NSScrollView {
-                scrollView.hasVerticalScroller = false
-                scrollView.verticalScroller?.isHidden = true
-                return
-            }
-            ancestor = view.superview
+        stop()
+        guard window != nil else { return }
+        hideScroller()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.route(event) == true ? nil : event
         }
+    }
+
+    fileprivate func configure(_ config: CalendarMonthScrollBridge) {
+        if !config.enabled || self.config?.rowHeight != config.rowHeight { cancel() }
+        self.config = config
+        hideScroller()
+    }
+
+    private func hideScroller() {
+        enclosingScrollView?.hasVerticalScroller = false
+        enclosingScrollView?.verticalScroller?.isHidden = true
+    }
+
+    private func row(in scroll: NSScrollView, _ config: CalendarMonthScrollBridge) -> CGFloat {
+        CGFloat(config.targets.virtualWeekRange.lowerBound)
+            + (scroll.contentView.bounds.minY + scroll.contentInsets.top) / config.rowHeight
+    }
+
+    @discardableResult
+    func route(_ event: NSEvent, pressedMouseButtons: Int = NSEvent.pressedMouseButtons) -> Bool {
+        guard let config, config.enabled, let scroll = enclosingScrollView,
+              let window, window === event.window, !isHiddenOrHasHiddenAncestor,
+              !event.modifierFlags.contains(.control), pressedMouseButtons == 0,
+              scroll.visibleRect.contains(scroll.convert(event.locationInWindow, from: nil)) else { return false }
+
+        if !event.momentumPhase.isEmpty {
+            // Residual inertia after a short flick must not fight the snap.
+            guard let momentum else { return true }
+            fallback?.invalidate()
+            move(event, in: scroll)
+            if !event.momentumPhase.isDisjoint(with: [.ended, .cancelled]) {
+                snap(momentum)
+            }
+            return true
+        }
+
+        let beginning = !event.phase.isDisjoint(with: [.mayBegin, .began])
+        let ending = !event.phase.isDisjoint(with: [.ended, .cancelled])
+        if beginning || start == nil {
+            if ending { return true }
+            if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) { return false }
+            cancel()
+            config.state.viewportResizeAnchorRow = nil
+            config.state.lastMovementDirection = nil
+            let contact = (row(in: scroll, config), event.timestamp)
+            start = contact
+            samples = [contact]
+        }
+
+        move(event, in: scroll)
+        let current = row(in: scroll, config)
+        if abs(event.scrollingDeltaY) > 0.01 {
+            samples.append((current, event.timestamp))
+            while samples.count > 2, event.timestamp - samples[1].time > CalendarScrollPolicy.velocitySampleWindow {
+                samples.removeFirst()
+            }
+        }
+        if ending {
+            finish(at: event.timestamp, precise: event.hasPreciseScrollingDeltas)
+        } else if event.phase.isEmpty {
+            // An unphased mouse wheel has no release event.
+            let time = event.timestamp
+            scheduleFallback { [weak self] in self?.finish(at: time, precise: false) }
+        }
+        return true
+    }
+
+    private func move(_ event: NSEvent, in scroll: NSScrollView) {
+        let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : scroll.verticalLineScroll)
+        guard delta != 0 else { return }
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y -= delta
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func finish(at time: TimeInterval, precise: Bool) {
+        guard let start, let config, let scroll = enclosingScrollView else { return }
+        let first = samples.first ?? start
+        let last = samples.last ?? first
+        let velocity = time - last.time > CalendarScrollPolicy.velocitySampleWindow ? 0
+            : (last.row - first.row) / CGFloat(max(0.001, last.time - first.time))
+        let release = CalendarGestureSnapshot(startRow: start.row, currentRow: row(in: scroll, config),
+            duration: max(0, time - start.time), releaseVelocityInWeeksPerSecond: velocity,
+            usesPreciseDeltas: precise)
+        self.start = nil
+        if case .momentumMonth = CalendarScrollPolicy.destination(for: release) {
+            config.released(release)
+            momentum = release
+            scheduleFallback { [weak self] in self?.snap(release) }
+        } else {
+            snap(release)
+        }
+    }
+
+    private func scheduleFallback(_ action: @escaping @MainActor () -> Void) {
+        fallback?.invalidate()
+        let timer = Timer(timeInterval: 0.032, repeats: false) { _ in MainActor.assumeIsolated { action() } }
+        fallback = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func snap(_ release: CalendarGestureSnapshot) {
+        guard let config, let scroll = enclosingScrollView else { return }
+        fallback?.invalidate()
+        momentum = nil
+        snapping = true
+        let targetRow = config.targets.snapRow(for: release, afterMomentum: row(in: scroll, config))
+        let from = scroll.contentView.bounds.origin
+        let target = CGPoint(x: from.x, y: CGFloat(targetRow - config.targets.virtualWeekRange.lowerBound)
+                             * config.rowHeight - scroll.contentInsets.top)
+        let apply: (CGPoint) -> Void = { [weak scroll] point in
+            guard let scroll else { return }
+            scroll.contentView.scroll(to: point)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        let complete = { [weak self] in
+            guard let self else { return }
+            self.snapping = false
+            self.config?.settled(CGFloat(targetRow))
+        }
+        if config.animated {
+            animator.start(from: from, to: target, framesPerSecond: window?.screen?.maximumFramesPerSecond ?? 60,
+                           curve: .easeInOut, view: scroll, update: apply, completion: complete)
+        } else {
+            apply(target)
+            complete()
+        }
+    }
+
+    func cancel() {
+        fallback?.invalidate()
+        fallback = nil
+        animator.cancel()
+        start = nil
+        momentum = nil
+        snapping = false
+        samples.removeAll(keepingCapacity: true)
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        cancel()
     }
 }

@@ -99,7 +99,7 @@ struct TodoFilterContext: Hashable, Sendable {
             guard item.startDay == nil && item.dueDay == nil else { return false }
         default:
             guard let start = item.startDay, let end = item.dueDay, start <= end,
-                  let dateRange, start <= dateRange.upperBound, end >= dateRange.lowerBound else { return false }
+                  let dateRange, item.dates.overlaps(dateRange) else { return false }
         }
         if filter.overdueOnly, let referenceDay {
             return TaskDateRangePolicy.isOverdue(item, on: referenceDay, today: referenceDay)

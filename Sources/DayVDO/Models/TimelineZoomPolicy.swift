@@ -10,11 +10,15 @@ enum TimelineZoomPolicy {
     static let maximumHourHeight: CGFloat = 180
     static let verticalContentInset: CGFloat = 12
 
-    static func nextFrame(current: CGFloat, target: CGFloat) -> CGFloat {
+    static func nextFrame(current: CGFloat, target: CGFloat, framesPerSecond: Int = 60) -> CGFloat {
         let boundedTarget = clampedHourHeight(target)
         let distance = boundedTarget - current
-        if abs(distance) < 0.1 { return boundedTarget }
-        return current + distance * 0.45
+        // Ordinary finger motion fits in one frame. Only spread large bursts
+        // out over time, using the delivered frame rate instead of the screen's
+        // advertised refresh rate. Cap catch-up after a stall at 20 pt/hour.
+        let limit = 600 / CGFloat(max(30, framesPerSecond))
+        if abs(distance) <= limit { return boundedTarget }
+        return current + (distance > 0 ? limit : -limit)
     }
 
     static func clampedHourHeight(_ value: CGFloat) -> CGFloat {

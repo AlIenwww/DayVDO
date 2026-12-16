@@ -6,7 +6,8 @@ final class CalendarTodoSelection: ObservableObject {
     @Published var selectedID: UUID?
     @Published var draft: TodoItem?
     @Published var pendingDelete: TodoItem?
-    var day = LocalDay(.now)
+    @Published var day = LocalDay(.now)
+    @Published var dateChange: TodoStore.DateChangeConfirmation?
     static let pasteboardType = NSPasteboard.PasteboardType("com.dayvdo.calendar.todo")
 
     func copy(_ store: TodoStore, to pasteboard: NSPasteboard = .general) {
@@ -19,7 +20,8 @@ final class CalendarTodoSelection: ObservableObject {
     func paste(_ store: TodoStore, from pasteboard: NSPasteboard = .general) {
         guard store.canModify, let data = pasteboard.data(forType: Self.pasteboardType),
               let source = try? JSONDecoder().decode(TodoItem.self, from: data) else { return }
-        let target = store.item(withID: selectedID)?.startDay ?? day
+        let selected = store.item(withID: selectedID)
+        let target = selected?.dates.contains(day) == true ? day : selected?.startDay ?? day
         let item = Self.duplicate(source, on: target)
         if store.upsert(item) { selectedID = item.id }
     }
@@ -27,15 +29,32 @@ final class CalendarTodoSelection: ObservableObject {
     static func duplicate(_ source: TodoItem, on day: LocalDay) -> TodoItem {
         var copy = source
         copy.id = UUID(); copy.createdAt = .now; copy.projectSortOrder = nil
-        let span = max(0, (source.startDay ?? day).distance(to: source.dueDay ?? source.startDay ?? day))
-        copy.startDay = day; copy.dueDay = day.adding(days: span)
-        copy.status = .notStarted; copy.previousIncompleteStatus = .notStarted; copy.completedAt = nil
+        copy.setManualStatus(.notStarted)
+        if let start = source.startDay {
+            copy.replaceDates(source.dates.shifted(by: start.distance(to: day)))
+        } else {
+            copy.replaceDates(TodoDates([day...day]))
+        }
         return copy
     }
 
-    func requestDelete(_ store: TodoStore) {
-        guard store.canModify, let item = store.item(withID: selectedID) else { return }
+    func requestDelete(_ store: TodoStore, entireTask: Bool = false) {
+        guard store.canModify, var item = store.item(withID: selectedID) else { return }
+        if !entireTask, item.dates.isMultiple {
+            guard item.dates.contains(day) else { return }
+            item.replaceDates(item.dates.setting(day...day, selected: false))
+            applyDates(item, store: store)
+            return
+        }
         if store.settings.confirmBeforeDeleting { pendingDelete = item }
         else { _ = store.delete(item); selectedID = nil }
+    }
+
+    func applyDates(_ candidate: TodoItem, store: TodoStore) {
+        if let request = store.dateChangeConfirmation(for: candidate) {
+            dateChange = request
+        } else if store.upsert(candidate) {
+            selectedID = nil
+        }
     }
 }

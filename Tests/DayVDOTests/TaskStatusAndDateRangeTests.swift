@@ -144,78 +144,25 @@ final class TaskStatusAndDateRangeTests: XCTestCase {
         XCTAssertTrue(store.calendarItems(on: start.adding(days: 4).date()).isEmpty)
     }
 
-    func testSelectedTaskDateShowsSameDayEndAndSyncsUntilEndIsEdited() {
-        let item = TodoItem(title: "One day", dueDate: start.date(timeZone: utc))
-        var input = TaskDateInput(item: item)
-        XCTAssertTrue(input.hasDate)
-        XCTAssertTrue(input.showsEndDate)
-        XCTAssertFalse(input.endDateWasEdited)
-        XCTAssertEqual(input.startDay, item.startDay)
-        XCTAssertEqual(input.deadline, item.dueDay)
-
-        let chosen = start.adding(days: 1)
-        input.chooseTaskDay(chosen)
-        XCTAssertEqual(input.applying(to: item).startDay, chosen)
-        XCTAssertEqual(input.applying(to: item).dueDay, chosen)
-
-        input.chooseEndDay(start.adding(days: 3))
-        XCTAssertTrue(input.endDateWasEdited)
-        XCTAssertTrue(input.isValid)
-        XCTAssertEqual(input.applying(to: item).dueDay, start.adding(days: 3))
-        input.chooseTaskDay(start.adding(days: 4))
-        XCTAssertEqual(input.deadline, start.adding(days: 3))
-        XCTAssertFalse(input.isValid)
-        XCTAssertFalse(input.applying(to: item).hasValidDateRange)
-    }
-
-    func testExistingRangeShowsEndImmediatelyAndPreservesItWhenTaskDateChanges() {
-        let item = TodoItem(
-            title: "Several days",
-            startDate: start.date(timeZone: utc),
-            dueDate: start.adding(days: 4).date(timeZone: utc)
-        )
-        var input = TaskDateInput(item: item)
-        XCTAssertTrue(input.showsEndDate)
-        XCTAssertTrue(input.endDateWasEdited)
-        input.chooseTaskDay(start.adding(days: 2))
-        XCTAssertEqual(input.deadline, start.adding(days: 4))
-        XCTAssertTrue(input.isValid)
-
-        input.setHasDate(false, defaultDay: start)
-        XCTAssertNil(input.applying(to: item).startDay)
-        XCTAssertNil(input.applying(to: item).dueDay)
-        input.setHasDate(true, defaultDay: start.adding(days: 8))
-        XCTAssertEqual(input.startDay, start.adding(days: 2))
-        XCTAssertEqual(input.deadline, start.adding(days: 4))
-        XCTAssertTrue(input.showsEndDate)
-    }
-
-    func testUndatedInputPrefillsTodayButRevealsEndOnlyAfterConfirmation() {
+    func testSingleDayAndDisjointEditorSelectionCanBePausedAndRestored() {
         let item = TodoItem(title: "Undated")
         var input = TaskDateInput(item: item)
         XCTAssertFalse(input.hasDate)
-        XCTAssertNil(input.applying(to: item).startDay)
-        XCTAssertNil(input.applying(to: item).dueDay)
-
         input.setHasDate(true, defaultDay: start)
-        XCTAssertEqual(input.startDay, start)
-        XCTAssertEqual(input.deadline, start)
-        XCTAssertFalse(input.showsEndDate)
-        XCTAssertTrue(input.isValid)
-        XCTAssertEqual(input.applying(to: item).startDay, start)
-        XCTAssertEqual(input.applying(to: item).dueDay, start)
-
-        // Confirming the already-prefilled day must reveal the end field too.
-        input.confirmTaskDay()
-        XCTAssertTrue(input.showsEndDate)
-        input.chooseTaskDay(start.adding(days: 1))
-        XCTAssertEqual(input.deadline, start.adding(days: 1))
-        input.chooseEndDay(start.adding(days: 3))
-        XCTAssertEqual(input.deadline, start.adding(days: 3))
+        XCTAssertTrue(input.provisional)
+        XCTAssertEqual(input.applying(to: item).dates, TodoDates([start...start]))
+        let last = start.adding(days: 4)
+        let selection = TodoDates([start...last]).setting(start.adding(days: 2)...start.adding(days: 3), selected: false)
+        input.choose(selection)
+        XCTAssertFalse(input.provisional)
+        XCTAssertEqual(input.applying(to: item).dates.count, 3)
         input.setHasDate(false, defaultDay: start)
-        XCTAssertFalse(input.showsEndDate)
-        XCTAssertNil(input.applying(to: item).startDay)
         XCTAssertNil(input.applying(to: item).dueDay)
+        input.setHasDate(true, defaultDay: last)
+        XCTAssertEqual(input.applying(to: item).dates, selection)
+        input.choose(TodoDates())
+        XCTAssertFalse(input.hasDate)
+        XCTAssertNil(input.applying(to: item).startDay)
     }
 
     @MainActor

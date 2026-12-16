@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// An opt-in, isolated comparison only. Release applications keep the established
@@ -267,9 +268,7 @@ struct CalendarNativeMonthView: NSViewRepresentable {
                 let frame = view.collection.convert(view.weekLayout.geometry.frame(at: path.item), to: view)
                 frames[week(path.item)] = frame
                 if let cell = view.collection.item(at: path) as? CalendarNativeWeekCell {
-                    regions += cell.regions.map {
-                        CalendarDateHitRegion(frame: $0.frame.offsetBy(dx: frame.minX, dy: frame.minY), target: $0.target)
-                    }
+                    regions += cell.regions.map { $0.offset(by: frame.origin) }
                 }
             }
             interaction.frames = frames
@@ -401,11 +400,13 @@ struct CalendarNativeMonthView: NSViewRepresentable {
 /// Drive actual clip-view positions rather than relying on implicit animation
 /// support for NSClipView.boundsOrigin. A cancelled snap never calls completion.
 @MainActor
-final class CalendarNativeScrollAnimator {
+final class CalendarNativeScrollAnimator: NSObject {
     private var timer: Timer?
+    private var displayLink: CADisplayLink?
     private struct Run {
         let id = UUID()
-        let startTime: TimeInterval
+        var lastFrame = CACurrentMediaTime()
+        var elapsed: TimeInterval = 0
         let from: NSPoint
         let to: NSPoint
         let curve: UnitCurve?
@@ -415,6 +416,7 @@ final class CalendarNativeScrollAnimator {
     private var run: Run?
 
     func start(from: NSPoint, to: NSPoint, framesPerSecond: Int, curve: UnitCurve? = nil,
+               view: NSView? = nil,
                update: @escaping (NSPoint) -> Void, completion: (() -> Void)? = nil) {
         cancel()
         guard abs(to.y - from.y) > 0.5 || abs(to.x - from.x) > 0.5 else {
@@ -422,8 +424,15 @@ final class CalendarNativeScrollAnimator {
             completion?()
             return
         }
-        run = Run(startTime: ProcessInfo.processInfo.systemUptime, from: from, to: to, curve: curve,
-                  update: update, completion: completion)
+        run = Run(from: from, to: to, curve: curve, update: update, completion: completion)
+        // Use the screen for this short run. A window becoming occluded must
+        // not suspend the snap and leave the calendar between weeks.
+        if let screen = view?.window?.screen {
+            let link = screen.displayLink(target: self, selector: #selector(displayFrame(_:)))
+            displayLink = link
+            link.add(to: .main, forMode: .common)
+            return
+        }
         let timer = Timer(timeInterval: 1 / Double(max(30, framesPerSecond)), repeats: true) {
             [weak self] timer in
             let isActive = MainActor.assumeIsolated {
@@ -437,9 +446,20 @@ final class CalendarNativeScrollAnimator {
         RunLoop.main.add(timer, forMode: .common)
     }
 
+    @objc private func displayFrame(_ sender: CADisplayLink) {
+        guard displayLink === sender else { return }
+        tick()
+    }
+
     private func tick() {
-        guard let run else { return }
-        let progress = min(1, (ProcessInfo.processInfo.systemUptime - run.startTime) / 0.24)
+        guard var run else { return }
+        let now = CACurrentMediaTime()
+        // A slow first layout must not consume the entire snap before the
+        // next draw. Advance by at most one 30 Hz frame per presentation.
+        run.elapsed += min(1.0 / 30, now - run.lastFrame)
+        run.lastFrame = now
+        self.run = run
+        let progress = min(1, run.elapsed / 0.24)
         let eased = CGFloat(run.curve?.value(at: progress) ?? (1 - pow(1 - progress, 3)))
         run.update(NSPoint(x: run.from.x + (run.to.x - run.from.x) * eased,
                            y: run.from.y + (run.to.y - run.from.y) * eased))
@@ -450,6 +470,8 @@ final class CalendarNativeScrollAnimator {
     }
 
     func cancel() {
+        displayLink?.invalidate()
+        displayLink = nil
         timer?.invalidate()
         timer = nil
         run = nil

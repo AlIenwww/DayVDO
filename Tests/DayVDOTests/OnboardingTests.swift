@@ -418,11 +418,11 @@ final class OnboardingTests: XCTestCase {
 
         navigation.settingsCategory = .help
         let host = NSHostingView(rootView: AppRootView(store: formal, navigation: navigation, guide: guide))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
 
         func sidebar(in view: NSView) -> NSTableView? {

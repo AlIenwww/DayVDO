@@ -33,9 +33,7 @@ final class MenuBarAgendaTests: XCTestCase {
     }
 
     func testStatusButtonOpensPanelAndReflectsStoreChanges() async throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate()
+        try DayVDOTestWindow.requireVisibleDesktop("macOS status item and menu bar popover")
         let day = LocalDay(.now)
         let task = TodoItem(title: "物理 EE 写作", dueDate: day.date())
         let later = TodoItem(title: "整理实验数据", dueDate: day.date())

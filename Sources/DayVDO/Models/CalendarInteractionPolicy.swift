@@ -15,6 +15,27 @@ enum CalendarDatePolicy {
         }
     }
 
+    static func adjusted(_ original: TodoItem, anchor: LocalDay, target: LocalDay,
+                         mode: CalendarDateDragMode, shift: Bool) -> TodoItem {
+        let dates = original.dates
+        guard anchor != target, let run = dates.runs.first(where: { $0.contains(anchor) }) else { return original }
+        var item = original
+        switch mode {
+        case .move where shift:
+            let delta = anchor.distance(to: target)
+            item.replaceDates(dates.shifted(by: delta)) { $0.adding(days: delta) }
+        case .move:
+            guard !dates.contains(target) else { return original }
+            let moved = dates.setting(anchor...anchor, selected: false).setting(target...target, selected: true)
+            item.replaceDates(moved) { $0 == anchor ? target : $0 }
+        case .start, .end:
+            let resized = range(start: run.lowerBound, end: run.upperBound, anchor: anchor, target: target, mode: mode)
+            item.replaceDates(dates.setting(run, selected: false).setting(resized, selected: true))
+        case .create: break
+        }
+        return item
+    }
+
     struct Segment: Identifiable, Equatable, Sendable {
         var item: CalendarWindowSnapshot.Item
         var firstColumn: Int
@@ -23,13 +44,28 @@ enum CalendarDatePolicy {
         var startsHere: Bool
         var endsHere: Bool
         var id: UUID { item.id }
-        var fragment = 0
+        var joinsPrevious = false
+        var joinsNext = false
+
+        // Allocate lanes per run, then render and hit-test one card per date.
+        var dailyCards: [Segment] {
+            (firstColumn...lastColumn).map { column in
+                var card = self
+                card.firstColumn = column
+                card.lastColumn = column
+                card.startsHere = startsHere && column == firstColumn
+                card.endsHere = endsHere && column == lastColumn
+                card.joinsPrevious = column > firstColumn
+                card.joinsNext = column < lastColumn
+                return card
+            }
+        }
 
         struct DisplayID: Hashable {
             let item: UUID
             let fragment: Int
         }
-        var displayID: DisplayID { DisplayID(item: id, fragment: fragment) }
+        var displayID: DisplayID { DisplayID(item: id, fragment: firstColumn) }
     }
 
     /// Existing tasks keep their normal lane during a drag. Only new drafts and
@@ -49,17 +85,20 @@ enum CalendarDatePolicy {
     static func segments(_ items: [CalendarWindowSnapshot.Item], week: LocalDay) -> [Segment] {
         var occupied: [UInt8] = []
         let weekEnd = week.adding(days: 6)
-        return items.compactMap { item in
-            guard item.startDay <= weekEnd, item.dueDay >= week else { return nil }
-            let first = item.startDay <= week ? 0 : week.distance(to: item.startDay)
-            let last = item.dueDay >= weekEnd ? 6 : week.distance(to: item.dueDay)
-            let columns = UInt8(((1 << (last - first + 1)) - 1) << first)
-            let lane = occupied.firstIndex { $0 & columns == 0 } ?? occupied.count
-            if lane == occupied.count { occupied.append(columns) }
-            else { occupied[lane] |= columns }
-            return Segment(item: item, firstColumn: first, lastColumn: last, lane: lane,
-                           startsHere: item.startDay >= week, endsHere: item.dueDay <= weekEnd)
+        var result: [Segment] = []
+        for item in items {
+            for run in item.dates.runs where run.overlaps(week...weekEnd) {
+                let first = run.lowerBound <= week ? 0 : week.distance(to: run.lowerBound)
+                let last = run.upperBound >= weekEnd ? 6 : week.distance(to: run.upperBound)
+                let columns = UInt8(((1 << (last - first + 1)) - 1) << first)
+                let lane = occupied.firstIndex { $0 & columns == 0 } ?? occupied.count
+                if lane == occupied.count { occupied.append(columns) }
+                else { occupied[lane] |= columns }
+                result.append(Segment(item: item, firstColumn: first, lastColumn: last, lane: lane,
+                                      startsHere: run.lowerBound >= week, endsHere: run.upperBound <= weekEnd))
+            }
         }
+        return result
     }
 }
 
@@ -77,9 +116,14 @@ struct CalendarDateLayout: Equatable, Sendable {
 
     /// Keep continuous bars in their original lanes. Overflow is local to each
     /// date, so a crowded day must not hide the rest of a multi-day task.
-    func presentation(capacity: Int, draftID: UUID?) -> (visible: [CalendarDatePolicy.Segment], hidden: [Int]) {
+    func presentation(capacity: Int, draftID: UUID?, visibleLanes: Range<Int>? = nil)
+        -> (visible: [CalendarDatePolicy.Segment], hidden: [Int]) {
         var hidden = Array(repeating: 0, count: 7)
-        guard lanes.count > capacity else { return (segments, hidden) }
+        if lanes.count <= capacity {
+            guard let visibleLanes else { return (segments, hidden) }
+            let window = visibleLanes.clamped(to: lanes.indices)
+            return (lanes[window].flatMap { $0 }, hidden)
+        }
 
         var visible = segments.filter { $0.lane < capacity }
         var available = Array(repeating: Set(0..<capacity), count: 7)
@@ -90,7 +134,6 @@ struct CalendarDateLayout: Equatable, Sendable {
         }
         for segment in segments where segment.lane >= capacity {
             var column = segment.firstColumn
-            var fragment = 0
             while column <= segment.lastColumn {
                 // Prefer a lane that stays free for the longest continuous run.
                 var candidates = available[column]
@@ -106,7 +149,6 @@ struct CalendarDateLayout: Equatable, Sendable {
                 }
                 var part = segment
                 part.lane = lane
-                part.fragment = fragment
                 part.firstColumn = column
                 part.lastColumn = end
                 for day in column...end { available[day].remove(lane) }
@@ -114,7 +156,6 @@ struct CalendarDateLayout: Equatable, Sendable {
                 part.endsHere = segment.endsHere && part.lastColumn == segment.lastColumn
                 visible.append(part)
                 column = end + 1
-                fragment += 1
             }
         }
         return (visible, hidden)

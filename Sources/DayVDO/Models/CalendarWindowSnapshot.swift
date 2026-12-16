@@ -29,6 +29,9 @@ struct CalendarWindowSnapshot: Equatable, Sendable {
         var status: TodoItem.Status
         var hasProject: Bool
         var tagColor: TagColor?
+        var selection: TodoDates?
+        var workedDays: [LocalDay] = []
+        var dates: TodoDates { selection ?? TodoDates(start: startDay, end: dueDay) }
 
         var isCompleted: Bool { status == .completed }
     }
@@ -57,13 +60,9 @@ struct CalendarWindowSnapshot: Equatable, Sendable {
             .filter {
                 guard key.visibility.includes($0),
                       let start = $0.startDay, let end = $0.dueDay, start <= end else { return false }
-                return start <= key.lastDay && end >= key.firstDay
+                return $0.dates.overlaps(key.firstDay...key.lastDay)
             }
             .sorted(by: areInIncreasingOrder)
-        guard !sortedItems.isEmpty else {
-            return CalendarWindowSnapshot(key: key, rangedItems: [], itemsByDay: [:])
-        }
-
         // Resolve the bounded window's dates and week boundaries once. Long
         // and overlapping tasks then reuse them without repeating calendar work.
         var calendar = Calendar(identifier: .gregorian)
@@ -96,25 +95,33 @@ struct CalendarWindowSnapshot: Equatable, Sendable {
         ranged.reserveCapacity(sortedItems.count)
         for item in sortedItems {
             if Task.isCancelled { break }
-            guard let itemStart = item.startDay, let itemEnd = item.dueDay,
-                  let first = dayIndices[max(itemStart, key.firstDay)],
-                  let last = dayIndices[min(itemEnd, key.lastDay)] else { continue }
+            guard let itemStart = item.startDay, let itemEnd = item.dueDay else { continue }
+            let dates = item.dates
             let summary = Item(
                 id: item.id, startDay: itemStart, dueDay: itemEnd,
                 title: item.title, status: item.status,
                 hasProject: item.projectID != nil,
-                tagColor: item.tagID.flatMap { colorsByTag[$0] }
+                tagColor: item.tagID.flatMap { colorsByTag[$0] },
+                selection: dates, workedDays: item.workedDays
             )
             ranged.append(summary)
-            for index in first...last {
-                result[days[index], default: []].append(summary)
-            }
-            for index in weekIndices[first]...weekIndices[last] {
-                weeks[weekStarts[index], default: []].append(summary)
+            var previousWeek: Int?
+            for run in dates.runs where run.overlaps(key.firstDay...key.lastDay) {
+                guard let first = dayIndices[max(run.lowerBound, key.firstDay)],
+                      let last = dayIndices[min(run.upperBound, key.lastDay)] else { continue }
+                for index in first...last {
+                    result[days[index], default: []].append(summary)
+                }
+                for index in weekIndices[first]...weekIndices[last] where previousWeek != index {
+                    weeks[weekStarts[index], default: []].append(summary)
+                    previousWeek = index
+                }
             }
         }
-        let dateLayouts = Dictionary(uniqueKeysWithValues: weeks.map { week, items in
-            (week, CalendarDateLayout(segments: CalendarDatePolicy.segments(items, week: week)))
+        // Distinguish a known empty week from an unavailable layout. A
+        // scrolling row must not rescan the whole library for an empty week.
+        let dateLayouts = Dictionary(uniqueKeysWithValues: weekStarts.map { week in
+            (week, CalendarDateLayout(segments: CalendarDatePolicy.segments(weeks[week] ?? [], week: week)))
         })
         return CalendarWindowSnapshot(key: key, rangedItems: ranged,
                                       itemsByDay: result, itemsByWeek: weeks,
@@ -262,11 +269,23 @@ final class CalendarTimelineSession: ObservableObject {
 final class CalendarWeekViewportPosition {
     var hourHeight: CGFloat
     var scrollMinute: CGFloat?
+    // The fixed axis and each week live in separate hosting views. Deliver
+    // one scroll command to all of them in the same transaction as the scale.
+    let zoom = CalendarWeekZoom()
 
     init(hourHeight: CGFloat = 90, scrollMinute: CGFloat? = nil) {
         self.hourHeight = hourHeight
         self.scrollMinute = scrollMinute
     }
+}
+
+/// While a zoom is driving the panes, scroll callbacks from an earlier
+/// layout must not feed the previous offset back into the next frame.
+@MainActor
+@Observable
+final class CalendarWeekZoom {
+    var isActive = false
+    let offsets = PassthroughSubject<CGFloat, Never>()
 }
 
 /// Date-card scrolling is local to the week page and does not invalidate its time grid.

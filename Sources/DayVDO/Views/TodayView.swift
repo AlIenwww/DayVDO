@@ -88,10 +88,10 @@ struct TodayView: View {
                                 if expandedSections.contains(section.kind) {
                                     ForEach(section.items) { task in
                                         Button(task.title) { editingItem = task }
-                                            .accessibilityValue(L10n.string(task.status.title))
+                                            .accessibilityValue(task.progress.description(on: selectedDay))
                                             .accessibilityAction(named: L10n.string("安排时间…")) { arranging = task }
-                                            .accessibilityAction(named: L10n.string(task.isCompleted ? "标记为未完成" : "标记为已完成")) {
-                                                store.toggle(task)
+                                            .accessibilityAction(named: task.progress.action(on: selectedDay)) {
+                                                store.toggle(task, on: selectedDay)
                                             }
                                     }
                                 }

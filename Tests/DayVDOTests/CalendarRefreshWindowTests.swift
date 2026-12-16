@@ -38,8 +38,104 @@ final class CalendarRefreshWindowTests: XCTestCase {
         XCTAssertTrue(probe.regions.contains { $0.target == .item(task.id, startsHere: false, endsHere: true) })
         window.setContentSize(NSSize(width: 980, height: 180))
         try await settle(hosting)
-        XCTAssertEqual(probe.frames[task.id]?.width, 268)
-        XCTAssertTrue(probe.regions.contains { $0.target == .item(task.id, startsHere: true, endsHere: true) })
+        let cards = probe.regions.filter {
+            if case let .item(id, _, _) = $0.target { return id == task.id }
+            return false
+        }
+        XCTAssertEqual(cards.map(\.frame.width), [134, 134])
+        let ordered = cards.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(ordered.first?.frame.maxX, ordered.last?.frame.minX)
+        XCTAssertEqual(ordered.map(\.statusFrame.minX), [433, 573])
+        XCTAssertTrue(cards.contains { $0.target == .item(task.id, startsHere: true, endsHere: false) })
+        XCTAssertTrue(cards.contains { $0.target == .item(task.id, startsHere: false, endsHere: true) })
+    }
+
+    func testDailyCardsHitTestProgressMoveAndRemovalWithoutTouchingNeighbor() async throws {
+        _ = NSApplication.shared
+        let week = LocalDay(year: 2026, month: 12, day: 7)
+        let second = week.adding(days: 1)
+        let fourth = week.adding(days: 3)
+        let fifth = week.adding(days: 4)
+        var item = TodoItem(title: "Report")
+        item.replaceDates(TodoDates([week...second, fifth...fifth]))
+        let store = TodoStore(practiceSnapshot: .init(items: [item], projects: [], tags: [], settings: .init()))
+        let interaction = CalendarDateInteraction()
+        let selection = CalendarTodoSelection()
+        let probe = CalendarRefreshProbe()
+        let host = NSHostingView(rootView: CalendarDateWeekRow(interaction: interaction,
+            week: week, selected: week, month: week.month, items: [],
+            select: { _ in }, showMore: { _ in }, edit: { _ in })
+            .environmentObject(store).environmentObject(selection)
+            .coordinateSpace(name: "calendarDateViewport")
+            .onPreferenceChange(CalendarDateHitRegions.self) { probe.record($0) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 120),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        try await settle(host)
+        let input = CalendarDateInput.InputView(frame: host.bounds)
+        input.interaction = interaction
+        input.selection = selection
+        input.store = store
+        input.resolveItem = { store.item(withID: $0) }
+        input.change = { selection.applyDates($0, store: store) }
+        interaction.frames = [week: host.bounds]
+        interaction.viewport = host.bounds.size
+        interaction.hitRegions = probe.regions
+        XCTAssertEqual(input.regions.map(\.frame.midX).sorted(), [53, 147, 450])
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+        func alpha(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
+            try XCTUnwrap(bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))).alphaComponent
+        }
+        // The tint continues across the boundary, with an accent at each
+        // day's usual inset. A skipped date must stay entirely clear.
+        XCTAssertEqual(try alpha(104, 38), try alpha(104, 34), accuracy: 0.01)
+        XCTAssertGreaterThan(try alpha(107, 38), try alpha(104, 38) + 0.5)
+        XCTAssertEqual(try alpha(107, 38), try alpha(407, 38), accuracy: 0.02)
+        XCTAssertGreaterThan(try alpha(104, 34), try alpha(250, 34) + 0.05)
+        let ring = try XCTUnwrap(input.regions.first { $0.frame.contains(CGPoint(x: 150, y: 38)) }?.statusFrame)
+        let point = CGPoint(x: ring.midX, y: ring.midY)
+        input.pointerDown(at: point, clickCount: 1)
+        input.pointerUp(at: point)
+        try await settle(host)
+        XCTAssertEqual(store.items[0].workedDays, [second])
+        XCTAssertEqual(store.items[0].status, .inProgress)
+        if let path = ProcessInfo.processInfo.environment["DAYVDO_CALENDAR_ROW_SNAPSHOT"] {
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+        func clickDay(_ column: Int) async throws {
+            let point = CGPoint(x: column * 100 + 18, y: 38)
+            input.pointerDown(at: point, clickCount: 1)
+            input.pointerUp(at: point)
+            try await settle(host)
+        }
+        try await clickDay(0)
+        try await clickDay(4)
+        XCTAssertTrue(store.items[0].isCompleted)
+        try await clickDay(1)
+        XCTAssertEqual(store.items[0].workedDays, [week, fifth])
+        XCTAssertFalse(store.items[0].isCompleted)
+        try await clickDay(4)
+        try await clickDay(0)
+        XCTAssertEqual(store.items[0].status, .notStarted)
+        try await clickDay(1)
+        input.pointerDown(at: CGPoint(x: 150, y: 38), clickCount: 1)
+        input.pointerDragged(to: CGPoint(x: 350, y: 38))
+        XCTAssertEqual(interaction.drag?.preview?.workedDays, [fourth])
+        input.pointerUp(at: CGPoint(x: 350, y: 38))
+        try await settle(host)
+        XCTAssertEqual(store.items[0].workedDays, [fourth])
+        XCTAssertEqual(probe.regions.map(\.frame.midX).sorted(), [50, 353, 447])
+        interaction.hitRegions = probe.regions
+        input.pointerDown(at: CGPoint(x: 350, y: 38), clickCount: 1)
+        input.pointerUp(at: CGPoint(x: 350, y: 38))
+        input.deleteBackward(nil)
+        XCTAssertEqual(store.items[0].dates.runs, [week...week, fifth...fifth])
+        XCTAssertTrue(store.items[0].workedDays.isEmpty)
     }
 
     func testMonthEditsKeepUnrelatedTaskBarsVisible() async throws {
@@ -48,6 +144,12 @@ final class CalendarRefreshWindowTests: XCTestCase {
 
     func testWeekEditsKeepUnrelatedTaskBarsVisible() async throws {
         try await checkRefresh(mode: .week)
+    }
+
+    func testReopeningSpecificDayInMonthAndWeek() async throws {
+        for mode in [CalendarDisplayMode.month, .week] {
+            try await checkRefresh(mode: mode, toggleCompletion: true, multipleDays: true)
+        }
     }
 
     func testCompletionCircleTogglesInMonthAndWeek() async throws {
@@ -110,7 +212,7 @@ final class CalendarRefreshWindowTests: XCTestCase {
     }
 
     private func checkRefresh(mode: CalendarDisplayMode, dropOffset: Int? = nil,
-                              toggleCompletion: Bool = false) async throws {
+                              toggleCompletion: Bool = false, multipleDays: Bool = false) async throws {
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
         let previousMode = defaults.object(forKey: "calendarDisplayMode")
@@ -127,6 +229,10 @@ final class CalendarRefreshWindowTests: XCTestCase {
         let monday = LocalDay(year: 2026, month: 10, day: 5)
         let unchanged = TodoItem(title: "Always visible", dueDate: monday.adding(days: dropOffset ?? 0).date())
         var edited = TodoItem(title: "Edit this task", dueDate: monday.adding(days: 1).date())
+        if multipleDays {
+            edited.replaceDates(TodoDates([monday.adding(days: 1)...monday.adding(days: 2),
+                                           monday.adding(days: 4)...monday.adding(days: 4)]))
+        }
         XCTAssertTrue(store.upsert(unchanged))
         XCTAssertTrue(store.upsert(edited))
         let monthCache = CalendarWindowCache()
@@ -171,7 +277,29 @@ final class CalendarRefreshWindowTests: XCTestCase {
         XCTAssertTrue(probe.current.contains(edited.id))
         probe.samples.removeAll()
 
-        if toggleCompletion {
+        if multipleDays {
+            var worked: [LocalDay] = []
+            for column in [2, 4, 1, 2, 1, 4] {
+                let input = try XCTUnwrap(findInput(in: hosting, matching: edited.id))
+                let cards = input.regions.filter {
+                    if case let .item(id, _, _) = $0.target { return id == edited.id }
+                    return false
+                }.sorted { $0.frame.minX < $1.frame.minX }
+                XCTAssertEqual(cards.count, 3)
+                guard cards.count == 3 else { return }
+                let card = cards[column == 4 ? 2 : column - 1]
+                let point = CGPoint(x: card.frame.minX + (column == 2 ? 18 : 12), y: card.frame.midY)
+                input.pointerDown(at: point, clickCount: 1)
+                input.pointerUp(at: point)
+                let day = monday.adding(days: column)
+                if worked.contains(day) { worked.removeAll { $0 == day } } else { worked.append(day) }
+                try await settle(hosting)
+                let updated = try XCTUnwrap(store.item(withID: edited.id))
+                XCTAssertEqual(updated.workedDays, worked, "\(mode), column \(column)")
+                XCTAssertEqual(updated.isCompleted, worked.count == 3)
+                XCTAssertEqual(updated.completedAt != nil, worked.count == 3)
+            }
+        } else if toggleCompletion {
             XCTAssertTrue(store.setStatus(.inProgress, for: edited))
             for expected in [TodoItem.Status.completed, .inProgress] {
                 try await settle(hosting)

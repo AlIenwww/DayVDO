@@ -316,13 +316,11 @@ final class TodoStore: ObservableObject {
 
     func dateChangeConfirmation(for candidate: TodoItem) -> DateChangeConfirmation? {
         guard candidate.hasValidDateRange, let original = item(withID: candidate.id),
-              original.startDay != candidate.startDay || original.dueDay != candidate.dueDay else { return nil }
+              original.dates != candidate.dates else { return nil }
         let linked = schedules(for: candidate.id)
-        let affected: [DaySchedule]
-        if let start = candidate.startDay, let end = candidate.dueDay {
-            affected = linked.filter { !$0.isContained(in: start...end) }
-        } else {
-            affected = linked
+        let dates = candidate.dates
+        let affected = linked.filter { schedule in
+            !dates.runs.contains { schedule.isContained(in: $0) }
         }
         guard !affected.isEmpty else { return nil }
         return DateChangeConfirmation(original: original, candidate: candidate,
@@ -500,6 +498,21 @@ final class TodoStore: ObservableObject {
     }
 
     @discardableResult
+    func toggle(_ item: TodoItem, on day: LocalDay?) -> Bool {
+        guard let day, let index = itemPositions[item.id] else { return toggle(item) }
+        var current = items[index]
+        // A daily click reopens that date. A manual whole-task completion
+        // instead restores the progress saved before that action.
+        guard current.dates.isMultiple, current.dates.contains(day),
+              !current.isCompleted || current.completedByProgress else {
+            return toggle(current)
+        }
+        let undoTitle = current.workedDays.contains(day) ? "取消当天已做" : "标记当天已做"
+        current.toggleWork(on: day)
+        return performUndoable(L10n.string(undoTitle), statusChangeAt: index) { items[index] = current }
+    }
+
+    @discardableResult
     func toggle(_ item: TodoItem) -> Bool {
         guard let current = self.item(withID: item.id) else { return false }
         let nextStatus: TodoItem.Status = current.isCompleted
@@ -522,14 +535,7 @@ final class TodoStore: ObservableObject {
         }
 
         var updated = current
-        if status == .completed {
-            updated.previousIncompleteStatus = current.status
-            updated.completedAt = .now
-        } else {
-            updated.previousIncompleteStatus = status
-            updated.completedAt = nil
-        }
-        updated.status = status
+        updated.setManualStatus(status)
         return performUndoable(actionName, statusChangeAt: index) { items[index] = updated }
     }
 
@@ -776,8 +782,9 @@ final class TodoStore: ObservableObject {
         }
 
         if let snapshot = result.snapshot {
-            needsDateMigration = snapshot.version < TodoSnapshot.currentVersion
-            applyLoadedSnapshot(ResolvedTodoSnapshot(snapshot).snapshot)
+            let resolved = ResolvedTodoSnapshot(snapshot).snapshot
+            needsDateMigration = snapshot.version < resolved.version
+            applyLoadedSnapshot(resolved)
         } else if result.failedPrimary {
             recoverySnapshot = result.recoverySnapshot.map { ResolvedTodoSnapshot($0).snapshot }
             if let recoverySnapshot {

@@ -90,6 +90,7 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
 }
 
 private struct MenuBarAgendaView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var controller: MenuBarAgendaController
     @ObservedObject var store: TodoStore
     let openMainWindow: () -> Void
@@ -185,14 +186,20 @@ private struct MenuBarAgendaView: View {
 
     private func completeButton(for item: TodoItem) -> some View {
         Button {
-            _ = store.setStatus(.completed, for: item)
+            _ = store.toggle(item, on: agenda.day)
         } label: {
-            Image(systemName: item.status.symbolName)
-                .foregroundStyle(item.status == .inProgress ? Color.accentColor : .secondary)
+            if item.dates.isMultiple {
+                TodoProgressRing(progress: item.progress, day: agenda.day, size: 13,
+                                 animation: store.settings.completionAnimation(reduceMotion: reduceMotion))
+            } else {
+                Image(systemName: item.status.symbolName)
+                    .foregroundStyle(item.status == .inProgress ? Color.accentColor : .secondary)
+            }
         }
         .buttonStyle(.plain)
         .disabled(!store.canModify)
-        .help(L10n.string("标记为已完成"))
-        .accessibilityLabel("\(L10n.string("标记为已完成")) \(item.title)")
+        .help(item.progress.description(on: agenda.day))
+        .accessibilityLabel("\(item.progress.action(on: agenda.day)) \(item.title)")
+        .contextMenu { TodoStatusMenuItems(item: item).environmentObject(store) }
     }
 }

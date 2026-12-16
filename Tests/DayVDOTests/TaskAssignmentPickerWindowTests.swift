@@ -6,9 +6,7 @@ import XCTest
 @MainActor
 final class TaskAssignmentPickerWindowTests: XCTestCase {
     func testExpandedPickerPaintsTheTagColors() async throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
+        _ = NSApplication.shared
         let tags = [
             TaskTag(name: "Pink", color: .init(red: 0.9, green: 0.1, blue: 0.45)),
             TaskTag(name: "Green", color: .init(red: 0.05, green: 0.7, blue: 0.15))
@@ -18,18 +16,25 @@ final class TaskAssignmentPickerWindowTests: XCTestCase {
             noneTitle: "None", symbol: "folder", createTitle: "New Project",
             select: { _ in }, create: {}, isPresented: .constant(true))
             .frame(width: 360, height: 360))
-        let window = NSWindow(contentRect: .init(x: 200, y: 250, width: 360, height: 360),
+        let window = DayVDOTestWindow(contentRect: .init(x: 200, y: 250, width: 360, height: 360),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
 
         for _ in 0..<10 {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(35))
         }
-        let popup = try XCTUnwrap(window.childWindows?.first(where: \.isVisible)?.contentView)
+        let child = try XCTUnwrap(window.childWindows?.first(where: \.isVisible))
+        if !DayVDOTestWindow.visibleTests {
+            XCTAssertFalse(NSApp.isActive)
+            XCTAssertTrue(child.ignoresMouseEvents)
+            XCTAssertEqual(child.alphaValue, 0)
+            XCTAssertLessThan(child.level.rawValue, Int(CGWindowLevelForKey(.desktopWindow)))
+        }
+        let popup = try XCTUnwrap(child.contentView)
         let bitmap = try XCTUnwrap(popup.bitmapImageRepForCachingDisplay(in: popup.bounds))
         popup.cacheDisplay(in: popup.bounds, to: bitmap)
 

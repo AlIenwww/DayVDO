@@ -30,7 +30,7 @@ enum TaskDateRangePolicy {
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> Bool {
         if isOverdue(item, on: day, today: today) { return true }
-        return visibleRange(
+        return item.dates.contains(day) && visibleRange(
             for: item,
             includeCompleted: includeCompleted,
             timeZone: timeZone
@@ -52,6 +52,6 @@ enum TaskDateRangePolicy {
               let start = item.startDay,
               let deadline = item.dueDay,
               start <= deadline else { return false }
-        return (start...deadline).contains(day)
+        return item.dates.contains(day)
     }
 }

@@ -23,10 +23,10 @@ final class ProjectTaskDropWindowTests: XCTestCase {
             searchFocusRequest: 0, query: .constant(""), filter: .constant(.init()),
             scrollPosition: .constant(ScrollPosition()), expansionState: expansion,
             presentationCache: AllTodosView.PresentationCache()).environmentObject(store))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+        let window = DayVDOTestWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         for _ in 0..<20 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
         let destinations = views(host).filter { !$0.registeredDraggedTypes.isEmpty }
@@ -60,10 +60,10 @@ final class ProjectTaskDropWindowTests: XCTestCase {
             searchFocusRequest: 0, query: .constant(""), filter: .constant(.init()),
             scrollPosition: .constant(ScrollPosition()), expansionState: expansion,
             presentationCache: AllTodosView.PresentationCache()).environmentObject(store))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+        let window = DayVDOTestWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         for _ in 0..<20 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
         let scroll = try XCTUnwrap(views(host).compactMap { $0 as? NSScrollView }.first)

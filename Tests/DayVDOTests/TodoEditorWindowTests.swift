@@ -21,10 +21,10 @@ final class TodoEditorWindowTests: XCTestCase {
                 }
                 .environmentObject(store)
             })
-        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let window = DayVDOTestWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         for _ in 0..<40 where window.attachedSheet == nil {
             try await Task.sleep(for: .milliseconds(25))

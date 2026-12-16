@@ -1,10 +1,19 @@
 import Foundation
 
 struct TodoSnapshot: Codable, Sendable, Equatable {
-    static let currentVersion = 4
+    static let currentVersion = 5
+    static let continuousDateVersion = 4
+
+    // Debug builds and 1.0.1 share a directory. Do not upgrade a file
+    // merely because the app supports a newer format.
+    static func storageVersion(for items: [TodoItem]) -> Int {
+        items.contains(where: \.requiresMultiDateFormat) ? currentVersion : continuousDateVersion
+    }
 
     var version: Int
-    var items: [TodoItem]
+    var items: [TodoItem] {
+        didSet { version = Self.storageVersion(for: items) }
+    }
     var projects: [TodoProject]
     var tags: [TaskTag]
     var settings: AppSettings
@@ -26,7 +35,7 @@ struct TodoSnapshot: Codable, Sendable, Equatable {
         settings: AppSettings,
         schedules: [DaySchedule] = []
     ) {
-        version = Self.currentVersion
+        version = Self.storageVersion(for: items)
         self.items = items
         self.projects = projects
         self.tags = tags
@@ -79,7 +88,7 @@ struct ResolvedTodoSnapshot: Sendable {
 
     init(_ source: TodoSnapshot) {
         var result = source
-        result.version = TodoSnapshot.currentVersion
+        result.version = TodoSnapshot.storageVersion(for: source.items)
         let tagIDs = Set(source.tags.map(\.id))
         let projectIDs = Set(source.projects.map(\.id))
         let itemIDs = Set(source.items.map(\.id))

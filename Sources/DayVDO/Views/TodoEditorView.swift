@@ -8,8 +8,7 @@ struct TodoEditorView: View {
     @EnvironmentObject private var store: TodoStore
     @State private var draft: TodoItem
     @State private var dateInput: TaskDateInput
-    @State private var isShowingStartDatePicker = false
-    @State private var isShowingDeadlinePicker = false
+    @State private var isShowingDatePicker = false
     @State private var isShowingProjectPicker = false
     @State private var isShowingTagPicker = false
     @State private var isEstimateValid = true
@@ -98,32 +97,9 @@ struct TodoEditorView: View {
                         .padding(.horizontal, 20)
                         .frame(height: 46)
 
-                        if dateInput.hasDate {
+                        if dateInput.hasDate || isShowingDatePicker {
                             Divider().padding(.leading, 50)
-                            dateRangeRow(
-                                title: L10n.string("任务日期"),
-                                day: dateInput.startDay ?? LocalDay(.now),
-                                isPresented: $isShowingStartDatePicker,
-                                confirm: { dateInput.confirmTaskDay() }
-                            ) { dateInput.chooseTaskDay(LocalDay($0)) }
-
-                            if dateInput.showsEndDate {
-                                Divider().padding(.leading, 50)
-                                dateRangeRow(
-                                    title: L10n.string("结束日期"),
-                                    day: dateInput.deadline ?? LocalDay(.now),
-                                    isPresented: $isShowingDeadlinePicker
-                                ) { dateInput.chooseEndDay(LocalDay($0)) }
-                            }
-
-                            if !dateInput.isValid {
-                                Text(L10n.string("结束日期不能早于任务日期。"))
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 50)
-                                    .padding(.bottom, 8)
-                            }
+                            dateRow
                         }
                     }
                     .disabled(practiceDay != nil && guide?.course != .dates && guide?.course != .calendar)
@@ -202,7 +178,6 @@ struct TodoEditorView: View {
                         draft.normalizedTitle.isEmpty
                             || !store.canModify
                             || !isEstimateValid
-                            || !dateInput.isValid
                     )
             }
             .controlSize(.regular)
@@ -213,7 +188,7 @@ struct TodoEditorView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .editorEscapeDismissal(
-            enabled: dateChange == nil && !isShowingStartDatePicker && !isShowingDeadlinePicker
+            enabled: dateChange == nil && !isShowingDatePicker
                 && !isShowingProjectPicker && !isShowingTagPicker,
             cancel: { dismiss() }
         )
@@ -223,7 +198,7 @@ struct TodoEditorView: View {
     private func save() {
         var candidate = dateInput.applying(to: draft)
         candidate.title = candidate.normalizedTitle
-        guard !candidate.title.isEmpty, dateInput.isValid, candidate.hasValidDateRange else { return }
+        guard !candidate.title.isEmpty, candidate.hasValidDateRange else { return }
         if let request = store.dateChangeConfirmation(for: candidate) {
             dateChange = request
             return
@@ -233,59 +208,25 @@ struct TodoEditorView: View {
         }
     }
 
-    private func dateRangeRow(
-        title: String,
-        day: LocalDay,
-        isPresented: Binding<Bool>,
-        confirm: (() -> Void)? = nil,
-        update: @escaping (Date) -> Void
-    ) -> some View {
+    private var dateRow: some View {
         HStack(spacing: 10) {
             Color.clear.frame(width: 20, height: 1)
-            Text(title)
+            Text(L10n.string("任务日期")).fixedSize()
             Spacer()
-            Button {
-                isPresented.wrappedValue.toggle()
-            } label: {
+            Button { isShowingDatePicker.toggle() } label: {
                 HStack(spacing: 4) {
-                    Text(
-                        day.date().formatted(
-                            .dateTime.year().month(.abbreviated).day().locale(L10n.locale)
-                        )
-                    )
-                    .foregroundStyle(.primary)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    Text(dateInput.selection.summary()).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityValue(
-                day.date().formatted(.dateTime.year().month(.abbreviated).day().locale(L10n.locale))
-            )
-            .popover(isPresented: isPresented, arrowEdge: .bottom) {
-                VStack(alignment: .trailing, spacing: 8) {
-                    BorderlessCalendarPicker(
-                        selection: Binding(
-                            get: { day.date() },
-                            set: { newDate in update(newDate) }
-                        ),
-                        startsOnMonday: store.settings.startWeekOnMonday
-                    )
-                    .fixedSize()
-                    if let confirm {
-                        Button(L10n.string("完成")) {
-                            confirm()
-                            isPresented.wrappedValue = false
-                        }
-                        .keyboardShortcut(.defaultAction)
-                    }
-                }
-                .padding(10)
-                .editorEscapeDismissal { isPresented.wrappedValue = false }
+            .accessibilityLabel(L10n.string("任务日期"))
+            .accessibilityValue(dateInput.selection.summary(compact: false))
+            .popover(isPresented: $isShowingDatePicker, arrowEdge: .bottom) {
+                TodoDatePicker(input: $dateInput, presented: $isShowingDatePicker,
+                               startsOnMonday: store.settings.startWeekOnMonday)
             }
         }
         .padding(.horizontal, 20)

@@ -19,11 +19,11 @@ final class PlanningTodoScrollWindowTests: XCTestCase {
         let store = TodoStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("Scroll-\(UUID()).json"))
         for index in 0..<itemCount { store.upsert(TodoItem(title: "Task \(index)", dueDate: day.date())) }
         let host = NSHostingView(rootView: PlanningScrollHarness(day: day).environmentObject(store))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 520),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 520),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         try await settle(host)
         let all = scrollViews(in: host)

@@ -9,10 +9,18 @@ struct CalendarDateHitRegion: Equatable {
     }
     var frame: CGRect
     var target: Target
+    var joinsPrevious = false
+
+    func offset(by origin: CGPoint) -> Self {
+        var copy = self
+        copy.frame = frame.offsetBy(dx: origin.x, dy: origin.y)
+        return copy
+    }
 
     var statusFrame: CGRect {
         guard case .item = target else { return .null }
-        return frame.intersection(CGRect(x: frame.minX + CalendarTodoBar.statusLeadingInset, y: frame.minY,
+        let inset = CalendarTodoBar.statusLeadingInset + (joinsPrevious ? CalendarTodoBar.inset : 0)
+        return frame.intersection(CGRect(x: frame.minX + inset, y: frame.minY,
             width: CalendarTodoBar.statusWidth, height: frame.height))
     }
 
@@ -34,6 +42,7 @@ struct CalendarDateHitRegions: PreferenceKey {
 /// Each hosted week owns geometry without publishing it back into SwiftUI.
 @MainActor
 final class CalendarDateHitRegionSource {
+    var scrollOffset: CGFloat = 0
     let changed = PassthroughSubject<[CalendarDateHitRegion], Never>()
     var regions: [CalendarDateHitRegion] = [] {
         didSet { if oldValue != regions { changed.send(regions) } }
@@ -91,8 +100,43 @@ struct CalendarDateInput: NSViewRepresentable {
         }
         var regions: [CalendarDateHitRegion] = [] {
             didSet {
-                if oldValue != regions { window?.invalidateCursorRects(for: self) }
+                guard oldValue != regions else { return }
+                window?.invalidateCursorRects(for: self)
+                if let hoverPoint { updateHelp(at: hoverPoint) }
             }
+        }
+
+        // Scrolling moves every hit region. Only the item under the pointer
+        // needs a tooltip, so avoid registering a new tracking rect per card.
+        private var hoverPoint: CGPoint?
+        private lazy var hoverTracking = NSTrackingArea(rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self, userInfo: nil)
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if !trackingAreas.contains(hoverTracking) { addTrackingArea(hoverTracking) }
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            hoverPoint = point
+            updateHelp(at: point)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            hoverPoint = nil
+            toolTip = nil
+        }
+
+        private func updateHelp(at point: CGPoint) {
+            var help: String?
+            if let hit = regions.first(where: { $0.frame.contains(point) }),
+               hit.statusFrame.contains(point), case let .item(id, _, _) = hit.target,
+               let item = resolveItem(id) {
+                help = item.progress.description(on: day(at: point))
+            }
+            if help != toolTip { toolTip = help }
         }
 
         override func resetCursorRects() {
@@ -127,6 +171,7 @@ struct CalendarDateInput: NSViewRepresentable {
             var mode: CalendarDateDragMode
             var day: LocalDay
             var more: LocalDay?
+            var shift: Bool
             var clickCount: Int
             var statusFrame: CGRect?
         }
@@ -149,6 +194,13 @@ struct CalendarDateInput: NSViewRepresentable {
             if let viewport = weekViewport {
                 guard point.y >= 0, point.y < bounds.height else { return nil }
                 return viewport.day(at: convert(point, to: viewport))
+            }
+            if let scroll = enclosingScrollView {
+                let clip = scroll.contentView
+                var visible = clip.bounds
+                visible.origin.y += scroll.contentInsets.top
+                visible.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+                guard visible.contains(convert(point, to: clip)) else { return nil }
             }
             return interaction?.day(at: point)
         }
@@ -190,14 +242,22 @@ struct CalendarDateInput: NSViewRepresentable {
             menu.autoenablesItems = false
             if let item = store.item(withID: selection?.selectedID) {
                 add("编辑", tag: 0)
-                add(item.isCompleted ? "标记为未完成" : "标记为已完成", tag: 1, enabled: store.canModify)
-                if item.status != .notStarted { add("标记为未开始", tag: 7, enabled: store.canModify) }
+                let complete = item.dates.isMultiple ? item.statusMenuTitle(for: .completed) : "标记为已完成"
+                add(item.isCompleted ? "标记为未完成" : complete, tag: 1, enabled: store.canModify)
+                if item.status != .notStarted {
+                    add(item.workedDays.isEmpty ? "标记为未开始" : "重置进度", tag: 7, enabled: store.canModify)
+                }
                 add("标记为进行中", tag: 2, enabled: item.status != .inProgress && store.canModify)
                 menu.addItem(.separator())
                 add("拷贝", tag: 3)
                 add("粘贴", tag: 4, enabled: store.canModify && NSPasteboard.general.data(forType: CalendarTodoSelection.pasteboardType) != nil)
                 menu.addItem(.separator())
-                add("删除", tag: 5, enabled: store.canModify)
+                if item.dates.isMultiple {
+                    add("移除当天", tag: 5, enabled: store.canModify)
+                    add("删除整个待办", tag: 8, enabled: store.canModify)
+                } else {
+                    add("删除", tag: 5, enabled: store.canModify)
+                }
             } else {
                 add("新建待办", tag: 6, enabled: store.canModify)
                 add("粘贴", tag: 4, enabled: store.canModify && NSPasteboard.general.data(forType: CalendarTodoSelection.pasteboardType) != nil)
@@ -214,6 +274,7 @@ struct CalendarDateInput: NSViewRepresentable {
             case 3: copy(nil)
             case 4: paste(nil)
             case 5: deleteBackward(nil)
+            case 8: selection.requestDelete(store, entireTask: true)
             case 6: create(selection.day, selection.day)
             case 7: if let item { _ = store.setStatus(.notStarted, for: item) }
             default: break
@@ -221,7 +282,8 @@ struct CalendarDateInput: NSViewRepresentable {
         }
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
-            pointerDown(at: convert(event.locationInWindow, from: nil), clickCount: event.clickCount)
+            pointerDown(at: convert(event.locationInWindow, from: nil), clickCount: event.clickCount,
+                        shift: event.modifierFlags.contains(.shift))
         }
         override func mouseDragged(with event: NSEvent) {
             pointerDragged(to: convert(event.locationInWindow, from: nil))
@@ -230,7 +292,7 @@ struct CalendarDateInput: NSViewRepresentable {
             pointerUp(at: convert(event.locationInWindow, from: nil))
         }
 
-        func pointerDown(at point: CGPoint, clickCount: Int) {
+        func pointerDown(at point: CGPoint, clickCount: Int, shift: Bool = false) {
             guard let interaction, !interaction.suppressed, let day = day(at: point) else { return }
             let region = regions.first { $0.frame.contains(point) }
             var item: TodoItem?
@@ -243,7 +305,7 @@ struct CalendarDateInput: NSViewRepresentable {
             let mode = region?.mode(at: point) ?? .create
             let statusFrame = region.map(\.statusFrame).flatMap { $0.contains(point) ? $0 : nil }
             press = Press(point: point, item: item, mode: mode, day: day, more: more,
-                clickCount: clickCount, statusFrame: statusFrame)
+                shift: shift, clickCount: clickCount, statusFrame: statusFrame)
             dragging = false
             if let item, statusFrame == nil {
                 selection?.selectedID = item.id
@@ -257,7 +319,7 @@ struct CalendarDateInput: NSViewRepresentable {
             dragging = true
             guard press.statusFrame == nil else { return }
             if let target = day(at: point) {
-                interaction.update(anchor: press.day, target: target, item: press.item, mode: press.mode)
+                interaction.update(anchor: press.day, target: target, item: press.item, mode: press.mode, shift: press.shift)
             }
             if let viewport = weekViewport {
                 viewport.trackDrag(from: self, at: convert(point, to: viewport),
@@ -272,9 +334,11 @@ struct CalendarDateInput: NSViewRepresentable {
             guard let press, let interaction, !interaction.suppressed, day(at: point) != nil else { return }
             if let statusFrame = press.statusFrame {
                 if !dragging, statusFrame.contains(point), let item = press.item {
-                    store?.toggle(item)
+                    store?.toggle(item, on: press.day)
+                    updateHelp(at: point)
                 }
             } else if dragging {
+                if let item = press.item, resolveItem(item.id) != item { return }
                 pointerDragged(to: point)
                 interaction.finish(isValidTarget: true, create: create, change: change)
             } else if let more = press.more { selection?.selectedID = nil; showMore(more) }

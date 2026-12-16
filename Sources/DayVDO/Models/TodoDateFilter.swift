@@ -68,6 +68,6 @@ enum TodoDateFilter: Hashable, Sendable {
         if self == .undated { return item.startDay == nil && item.dueDay == nil }
         guard let start = item.startDay, let end = item.dueDay, start <= end,
               let selected = range(today: today, startsOnMonday: startsOnMonday) else { return false }
-        return start <= selected.upperBound && end >= selected.lowerBound
+        return item.dates.overlaps(selected)
     }
 }

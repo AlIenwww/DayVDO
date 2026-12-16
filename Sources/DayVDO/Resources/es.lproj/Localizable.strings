@@ -227,7 +227,7 @@
 
 "删除安排" = "Eliminar bloques";
 
-"原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理新日期范围之外的安排，范围内的安排继续关联此待办。部分超出范围的跨日安排将整段处理。" = "Fechas anteriores: %@\nFechas nuevas: %@\nHay %lld bloques que requieren atención.\n\nSolo se modificarán los bloques fuera del nuevo intervalo de fechas. Los bloques dentro del intervalo seguirán vinculados a esta tarea. Los bloques que cruzan la medianoche y quedan parcialmente fuera del intervalo se tratarán por completo.";
+"原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理落在未选日期的安排。跨日安排只要有一部分落在未选日期，就会整段处理。" = "Fechas anteriores: %@\nNuevas fechas: %@\nBloques afectados: %lld\n\nSolo se modifican los bloques de los días no seleccionados. Si un bloque cruza la medianoche y falta uno de los días, se trata el bloque entero.";
 
 "全部日期" = "Todas las fechas";
 "明天" = "Mañana";
@@ -364,7 +364,7 @@
 "在日历周视图里，双击刚才时间块内的空白处，打开“编辑安排”。" = "En la vista semanal del calendario, haz doble clic en un espacio vacío dentro del bloque que acabas de crear para editarlo.";
 "在总待办找到这件事，点它左边的圆圈。" = "Búscala en Todas las tareas y pulsa el círculo a su lado.";
 "练习完成" = "Práctica completada";
-"编辑示例待办，设置不同的开始和截止日期，预计时长填 30 分钟。" = "Edita la tarea de ejemplo. Pon fechas distintas de inicio y vencimiento y una estimación de 30 minutos.";
+"编辑示例待办，选中至少两天，预计时长填 30 分钟。" = "Edita la tarea de ejemplo. Selecciona al menos dos días e indica una duración de 30 minutos.";
 "到日历的月视图，查看刚设置的日期范围。" = "Abre la vista mensual para ver el intervalo de fechas.";
 "拖动时间块的中间，换一个开始时间。也可以选「编辑安排」。" = "Arrastra el centro del bloque a otra hora o edita el horario.";
 "拖动时间块的下边缘，改变时长。也可以编辑结束时间。" = "Arrastra el borde inferior para cambiar la duración o edita la hora final.";
@@ -455,3 +455,13 @@
 "下一项安排" = "A continuación";
 "今天暂无待处理事项" = "No queda nada pendiente para hoy";
 "打开 DayVDO" = "Abrir DayVDO";
+"共 %lld 天" = "%lld días";
+"标记当天已做" = "Marcar este día como hecho";
+"取消当天已做" = "Deshacer este día";
+"当天已做" = "Hecho este día";
+"已做 %lld/%lld 天" = "%lld/%lld días completados";
+"移除当天" = "Quitar este día";
+"删除整个待办" = "Eliminar toda la tarea";
+"共 1 天" = "1 día";
+"完成整个待办" = "Completar toda la tarea";
+"重置进度" = "Restablecer progreso";

@@ -13,15 +13,13 @@ final class WindowKeyMonitorTests: XCTestCase {
     }
 
     func testNativeMonitorTracksEnableDisableAndDetachment() {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
+        _ = NSApplication.shared
+        let window = DayVDOTestWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let view = Probe(frame: window.contentView!.bounds)
         window.contentView!.addSubview(view)
-        window.makeKeyAndOrderFront(nil)
+        window.presentForTesting()
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         defer { view.stop(); window.close() }
         func sendKey() {

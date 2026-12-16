@@ -4,11 +4,13 @@ import QuartzCore
 @main
 @MainActor
 enum InteractionLab {
+    static let snapshotOnly = CommandLine.arguments.contains("--snapshot")
+
     static func main() {
         let app = NSApplication.shared
         let delegate = LabDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(snapshotOnly ? .prohibited : .regular)
         app.run()
         withExtendedLifetime(delegate) { }
     }
@@ -24,9 +26,7 @@ final class LabDelegate: NSObject, NSApplicationDelegate {
         window.minSize = NSSize(width: 620, height: 640)
         let content = LabContent(frame: NSRect(x: 0, y: 0, width: 780, height: 660))
         window.contentView = content
-        window.center(); window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        if CommandLine.arguments.contains("--snapshot") {
+        if InteractionLab.snapshotOnly {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 content.layoutSubtreeIfNeeded()
                 if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
@@ -35,6 +35,10 @@ final class LabDelegate: NSObject, NSApplicationDelegate {
                 }
                 NSApp.terminate(nil)
             }
+        } else {
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

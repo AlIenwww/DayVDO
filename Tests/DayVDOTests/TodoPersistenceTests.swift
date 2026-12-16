@@ -89,7 +89,7 @@ final class TodoPersistenceTests: XCTestCase {
     func testManualBackupRejectsCorruptIncompleteAndFutureFiles() throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        for invalid in ["not JSON", "{}", #"{"version":4,"items":[]}"#, #"{"version":5,"items":[]}"#] {
+        for invalid in ["not JSON", "{}", #"{"version":4,"items":[]}"#, #"{"version":5,"items":[]}"#, #"{"version":6,"items":[]}"#] {
             try Data(invalid.utf8).write(to: file)
             XCTAssertThrowsError(try TodoPersistence.readManualBackup(from: file), invalid)
         }
@@ -237,6 +237,41 @@ final class TodoPersistenceTests: XCTestCase {
         XCTAssertTrue(saved)
         XCTAssertNil(store.persistenceIssue)
         XCTAssertEqual(TodoStore(fileURL: file).item(withID: item.id), item)
+    }
+
+    @MainActor
+    func testSharedDirectoryOnlyUpgradesWhenRequiredAndRetainsCompatibleBackup() async throws {
+        let file = try file()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let day = LocalDay(year: 2026, month: 12, day: 12)
+        var item = TodoItem(title: "Compatible", startDate: day.date(), dueDate: day.adding(days: 2).date())
+        let initial = TodoSnapshot(items: [item], projects: [], tags: [], settings: .init())
+        let writer = TodoPersistence(fileURL: file)
+        try await writer.save(initial)
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.version, 4)
+        let store = TodoStore(fileURL: file)
+        XCTAssertFalse(store.hasPendingPersistence, "Opening a v4 file must not migrate it")
+        item.toggleWork(on: day)
+        for edit in 0..<9 {
+            item.title = "Daily \(edit)"
+            try await writer.save(.init(items: [item], projects: [], tags: [], settings: .init()))
+        }
+        let directory = file.deletingLastPathComponent().appendingPathComponent("Backups/Automatic")
+        let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .map(TodoPersistence.readManualBackup(from:))
+        XCTAssertEqual(backups.count, 5)
+        XCTAssertEqual(backups.filter { $0.version == 4 }, [initial])
+        XCTAssertTrue(backups.contains { $0.items.first?.title == "Daily 7" })
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.version, 5)
+        item.toggleWork(on: day)
+        item.replaceDates(TodoDates([day...day, day.adding(days: 2)...day.adding(days: 2)]))
+        try await writer.save(.init(items: [item], projects: [], tags: [], settings: .init()))
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.version, 5)
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.items.first?.dates, item.dates)
+        item.replaceDates(TodoDates([day...day.adding(days: 2)]))
+        try await writer.save(.init(items: [item], projects: [], tags: [], settings: .init()))
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.version, 4)
+        XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.items.first, item)
     }
 
     func testBackupRetentionAndRecoverySkipDamagedNewestBackup() async throws {

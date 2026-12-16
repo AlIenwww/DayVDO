@@ -161,7 +161,7 @@ final class CalendarDateInputTests: XCTestCase {
     }
 
     @MainActor
-    func testContinuationGrabPreservesSpanAndOffset() {
+    func testShiftContinuationGrabPreservesSpanAndOffset() {
         let (_, view) = grid()
         let item = TodoItem(title: "Range", startDate: monday.adding(days: 4).date(), dueDate: monday.adding(days: 8).date())
         view.resolveItem = { _ in item }
@@ -172,7 +172,7 @@ final class CalendarDateInputTests: XCTestCase {
         view.regions = [region]
         var result: TodoItem?
         view.change = { result = $0 }
-        view.pointerDown(at: CGPoint(x: 6, y: 138), clickCount: 1)
+        view.pointerDown(at: CGPoint(x: 6, y: 138), clickCount: 1, shift: true)
         view.pointerDragged(to: CGPoint(x: 106, y: 238))
         view.pointerUp(at: CGPoint(x: 106, y: 238))
         XCTAssertEqual(result?.startDay, monday.adding(days: 12))

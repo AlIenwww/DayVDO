@@ -39,16 +39,15 @@ struct CalendarWeekTimeline: View {
     @Namespace private var timeGrid
     @State private var selectedID: UUID?
     @State private var creationAnchor = CGPoint.zero
-    @State private var zoomAnchor: TimelineZoomAnchor?
-    @State private var zoomTarget: CGFloat?
-    @State private var lastMagnification: CGFloat = 1
-    @State private var magnifying = false
+    @State private var zoom: CalendarWeekZoom
+    @State private var zoomClip = TimelineZoomClip.Anchor()
     private let gutter: CGFloat
     private let synchronizesScrolling: Bool
     private var ppm: CGFloat { hourHeight / 60 }
 
     init(week: LocalDay, visibility: TodoFilterContext, hourHeight: Binding<CGFloat>, scrollMinute: Binding<CGFloat?>,
-         presentationCache: CalendarWeekPresentationCache, isActive: Bool = true,
+         presentationCache: CalendarWeekPresentationCache,
+         zoom: CalendarWeekZoom? = nil, isActive: Bool = true,
          gutter: CGFloat = 54, synchronizesScrolling: Bool = false,
          editTodo: @escaping (TodoItem) -> Void) {
         self.week = week
@@ -57,6 +56,7 @@ struct CalendarWeekTimeline: View {
         _scrollMinute = scrollMinute
         self.presentationCache = presentationCache
         self.isActive = isActive
+        _zoom = State(initialValue: zoom ?? CalendarWeekZoom())
         self.gutter = gutter
         self.synchronizesScrolling = synchronizesScrolling
         self.editTodo = editTodo
@@ -81,6 +81,7 @@ struct CalendarWeekTimeline: View {
                 }
                     .equatable()
                     .frame(height: hourHeight * 24 + 24)
+                    .background(TimelineZoomClip(view: zoomClip))
                     .coordinateSpace(name: timeGrid)
                     .onPreferenceChange(WeekClickFrames.self) { clickRegions = $0 }
             }
@@ -98,6 +99,7 @@ struct CalendarWeekTimeline: View {
             )), for: .initialOffset)
             .scrollDisabled(drag != nil || suppressed)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, value in
+                guard !zoom.isActive else { return }
                 offset = value
                 if !hasRestoredScroll, geometry.size.height > 0 {
                     let target = min(max(0, initialScrollMinute * ppm),
@@ -112,8 +114,13 @@ struct CalendarWeekTimeline: View {
             .onAppear {
                 size = geometry.size
             }
+            .onReceive(zoom.offsets) { y in
+                zoomClip.prepareForZoom(to: y)
+                offset = y
+                position.scrollTo(y: y)
+            }
             .onChange(of: scrollMinute) { _, minute in
-                if synchronizesScrolling, let minute, abs(minute * ppm - offset) > 1 {
+                if !zoom.isActive, synchronizesScrolling, let minute, abs(minute * ppm - offset) > 1 {
                     position.scrollTo(y: minute * ppm)
                 }
             }
@@ -143,24 +150,15 @@ struct CalendarWeekTimeline: View {
             }) { location, count in
                 handleClick(at: location, count: count)
             })
-            .background(TimelineControlScrollMonitor { delta, precise in
-                beginZoom()
-                zoomTarget = TimelineZoomPolicy.clampedHourHeight((zoomTarget ?? hourHeight) + delta * (precise ? 0.8 : 8))
-            })
-            .simultaneousGesture(MagnificationGesture().onChanged { scale in
-                guard drag == nil else { return }
-                beginZoom(); magnifying = true
-                zoomTarget = TimelineZoomPolicy.clampedHourHeight((zoomTarget ?? hourHeight) * scale / lastMagnification)
-                lastMagnification = scale
-            }.onEnded { _ in lastMagnification = 1; magnifying = false })
-            .task(id: zoomTarget != nil) {
-                guard zoomTarget != nil else { return }
-                while !Task.isCancelled, let target = zoomTarget, let anchor = zoomAnchor {
-                    hourHeight = !reduceMotion && store.settings.animates(.timelineZoom)
-                        ? TimelineZoomPolicy.nextFrame(current: hourHeight, target: target) : target
-                    position.scrollTo(y: TimelineZoomPolicy.scrollOffset(keeping: anchor, hourHeight: hourHeight, viewportHeight: size.height))
-                    if hourHeight == target && !magnifying { zoomTarget = nil; zoomAnchor = nil }
-                    try? await Task.sleep(for: .milliseconds(16))
+            .background {
+                TimelineZoomMonitor(
+                    day: week, enabled: isActive && drag == nil && !suppressed,
+                    animated: !reduceMotion && store.settings.animates(.timelineZoom),
+                    zooming: $zoom.isActive, hourHeight: $hourHeight, viewportHeight: size.height,
+                    offset: { offset }
+                ) { y in
+                    scrollMinute = y * 60 / hourHeight
+                    zoom.offsets.send(y)
                 }
             }
         }
@@ -372,12 +370,18 @@ struct CalendarWeekTimeline: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 3) {
                         if let todo, height >= 24 {
-                            Button { store.toggle(todo) } label: {
-                                CalendarTaskStatusIcon(status: todo.status, animates: statusAnimation != nil)
+                            Button { store.toggle(todo, on: day) } label: {
+                                if todo.dates.isMultiple {
+                                    TodoProgressRing(progress: todo.progress, day: day, size: 13, animation: statusAnimation)
+                                } else {
+                                    CalendarTaskStatusIcon(status: todo.status, animates: statusAnimation != nil)
+                                }
                             }
                                 .buttonStyle(.plain)
                                 .background { clickFrame(.status(fragment)) }
-                                .accessibilityLabel(L10n.string(todo.isCompleted ? "标记为未完成" : "标记为已完成"))
+                                .accessibilityLabel(todo.progress.action(on: day))
+                                .help(todo.progress.description(on: day))
+                                .contextMenu { TodoStatusMenuItems(item: todo) }
                         }
                         if schedule.startDay != day || schedule.endMinute > 1440 {
                             Image(systemName: schedule.startDay != day ? "arrow.turn.down.right" : "arrow.turn.up.right")
@@ -564,7 +568,8 @@ struct CalendarWeekTimeline: View {
         let range = abs(movement) < 4
             ? TimelineCreationPolicy.defaultRange(anchoredAt: drag.creationStart, duration: store.settings.defaultScheduleMinutes)
             : TimelineCreationPolicy.range(from: drag.creationOrigin, anchoredAt: drag.creationStart, to: minute,
-                boundaries: creationBoundaries(on: day), pointsPerMinute: Double(ppm))
+                boundaries: creationBoundaries(on: day), pointsPerMinute: Double(ppm),
+                previousRange: creation?.range)
         creation = Creation(day: day, range: range,
             horizontalPosition: horizontalPosition(at: location, column: drag.column))
     }
@@ -649,10 +654,6 @@ struct CalendarWeekTimeline: View {
         dragAnchor.endDrag()
         drag = nil; preview = nil; creation = nil
         externalLocation = nil; externalTodoID = nil; pendingDrop = nil
-    }
-    private func beginZoom() {
-        guard drag == nil else { return }
-        if zoomAnchor == nil { zoomAnchor = TimelineZoomPolicy.anchor(scrollOffset: offset, viewportHeight: size.height, hourHeight: hourHeight) }
     }
 }
 

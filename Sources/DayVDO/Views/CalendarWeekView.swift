@@ -57,7 +57,7 @@ struct CalendarWeekView: View {
             animatesScroll: store.settings.animates(.calendarScroll),
             contentVersion: CalendarWeekContentVersion(
                 revision: store.timelineContentRevision, visibility: visibility, selectedDay: LocalDay(selectedDate),
-                hourHeight: position.hourHeight, todoFraction: todoFraction.wrappedValue,
+                todoFraction: todoFraction.wrappedValue,
                 snapshot: windowCache.snapshot?.key, minimumContentHeight: todoContentHeight,
                 locale: L10n.locale.identifier, isDark: colorScheme == .dark,
                 themeColor: store.settings.themeColor,
@@ -69,7 +69,7 @@ struct CalendarWeekView: View {
                     Spacer(minLength: 0)
                 }
             } bottom: {
-                CalendarWeekTimeAxis(hourHeight: position.hourHeight, scrollMinute: $position.scrollMinute)
+                CalendarWeekTimeAxis(viewport: position)
             }),
             visibleDayChanged: { day in
                 scrollingDay = day
@@ -80,7 +80,7 @@ struct CalendarWeekView: View {
                 selection.selectedID = nil
             }) { pageWeek in
                 CalendarWeekPage(calendar: calendar, visibility: visibility,
-                    selectedDate: $selectedDate, hourHeight: $position.hourHeight, scrollMinute: $position.scrollMinute,
+                    selectedDate: $selectedDate, viewport: position,
                     windowCache: windowCache, presentationCache: presentationCache,
                     createTodo: createTodo, changeTodo: changeTodo, editTodo: editTodo, showMore: showMore,
                     week: pageWeek,
@@ -114,7 +114,6 @@ private struct CalendarWeekContentVersion: Hashable {
     var revision: UInt64
     var visibility: TodoFilterContext
     var selectedDay: LocalDay
-    var hourHeight: CGFloat
     var todoFraction: Double
     var snapshot: CalendarWindowSnapshot.Key?
     var minimumContentHeight: CGFloat
@@ -131,8 +130,7 @@ private struct CalendarWeekPage: View {
     let calendar: Calendar
     let visibility: TodoFilterContext
     @Binding var selectedDate: Date
-    @Binding var hourHeight: CGFloat
-    @Binding var scrollMinute: CGFloat?
+    @Bindable var viewport: CalendarWeekViewportPosition
     @ObservedObject var windowCache: CalendarWindowCache
     let presentationCache: CalendarWeekPresentationCache
     var createTodo: (LocalDay, LocalDay) -> Void
@@ -162,9 +160,10 @@ private struct CalendarWeekPage: View {
                                 hasProject: false, tagColor: nil), at: 0)
         }
         if let drag = interaction.drag {
-            if let index = values.firstIndex(where: { $0.id == drag.item?.id }) {
-                values[index].startDay = drag.range.lowerBound
-                values[index].dueDay = drag.range.upperBound
+            if let preview = drag.preview, let start = preview.startDay, let end = preview.dueDay {
+                values.removeAll { $0.id == preview.id }
+                values.append(.init(id: preview.id, startDay: start, dueDay: end, title: preview.title,
+                                    status: preview.status, hasProject: false, tagColor: nil, selection: preview.dates))
             } else if drag.item == nil {
                 values.insert(.init(id: interaction.draftID, startDay: drag.range.lowerBound,
                     dueDay: drag.range.upperBound, title: "", status: .notStarted,
@@ -209,8 +208,9 @@ private struct CalendarWeekPage: View {
                 createTodo: createTodo, changeTodo: changeTodo, editTodo: editTodo, showMore: showMore)
             .pageTopBar { weekdayHeader }
         } bottom: {
-            CalendarWeekTimeline(week: week, visibility: visibility, hourHeight: $hourHeight,
-                scrollMinute: $scrollMinute, presentationCache: presentationCache,
+            CalendarWeekTimeline(week: week, visibility: visibility, hourHeight: $viewport.hourHeight,
+                scrollMinute: $viewport.scrollMinute, presentationCache: presentationCache,
+                zoom: viewport.zoom,
                 isActive: isActive, gutter: 0, synchronizesScrolling: true, editTodo: editTodo)
         }
         .onChange(of: visibility) { _, _ in
@@ -262,9 +262,16 @@ private struct CalendarWeekTodoViewport: View {
             .onScrollGeometryChange(for: CGFloat.self) {
                 $0.contentOffset.y + $0.contentInsets.top
             } action: { _, offset in
+                regionSource.scrollOffset = offset
                 if isActive && abs(offset - position.offset) > 1 { position.offset = offset }
             }
-            .onChange(of: position.offset) { _, offset in nativePosition.scrollTo(y: offset) }
+            // Avoid echoing each scroll back into its own pane. A preloaded
+            // week catches up when it approaches the visible columns.
+            .onChange(of: isActive ? position.offset : nil) { _, offset in
+                if let offset, abs(offset - regionSource.scrollOffset) > 1 {
+                    nativePosition.scrollTo(y: offset)
+                }
+            }
             .onAppear { nativePosition.scrollTo(y: position.offset) }
             .scrollClipDisabled()
             // Keep the native toolbar's sampling area while clipping at the divider.
@@ -293,11 +300,13 @@ private struct CalendarWeekTodoViewport: View {
 
 /// Only vertical scrolling affects this axis; horizontal dates never enter it.
 private struct CalendarWeekTimeAxis: View {
-    let hourHeight: CGFloat
-    @Binding var scrollMinute: CGFloat?
+    let viewport: CalendarWeekViewportPosition
+    private var hourHeight: CGFloat { viewport.hourHeight }
+    private var scrollMinute: CGFloat? { viewport.scrollMinute }
     @State private var position = ScrollPosition()
     @State private var offset: CGFloat = 0
     @State private var restored = false
+    @State private var zoomClip = TimelineZoomClip.Anchor()
 
     var body: some View {
         GeometryReader { geometry in
@@ -310,6 +319,7 @@ private struct CalendarWeekTimeAxis: View {
                     }
                 }
                 .frame(width: 54, height: hourHeight * 24 + 24, alignment: .topLeading)
+                .background(TimelineZoomClip(view: zoomClip))
             }
             .scrollIndicators(.hidden)
             .scrollPosition($position)
@@ -317,18 +327,23 @@ private struct CalendarWeekTimeAxis: View {
                 offset: (scrollMinute ?? 480) * hourHeight / 60,
                 contentHeight: hourHeight * 24 + 24, viewportHeight: geometry.size.height)), for: .initialOffset)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, value in
+                guard !viewport.zoom.isActive else { return }
                 offset = value
                 let expected = min((scrollMinute ?? 480) * hourHeight / 60,
                     max(0, hourHeight * 24 + 24 - geometry.size.height))
                 if !restored && abs(value - expected) <= 1 { restored = true }
-                if restored && abs(value - expected) > 1 { scrollMinute = value * 60 / hourHeight }
+                if restored && abs(value - expected) > 1 { viewport.scrollMinute = value * 60 / hourHeight }
             }
             .onChange(of: scrollMinute) { _, minute in
-                if let minute, abs(minute * hourHeight / 60 - offset) > 1 {
+                if !viewport.zoom.isActive, let minute, abs(minute * hourHeight / 60 - offset) > 1 {
                     position.scrollTo(y: minute * hourHeight / 60)
                 }
             }
-            .onChange(of: hourHeight) { _, height in position.scrollTo(y: (scrollMinute ?? 480) * height / 60) }
+            .onReceive(viewport.zoom.offsets) { y in
+                zoomClip.prepareForZoom(to: y)
+                offset = y
+                position.scrollTo(y: y)
+            }
         }
         .accessibilityIdentifier("calendar.week.time-axis")
     }

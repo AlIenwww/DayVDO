@@ -6,27 +6,38 @@ import XCTest
 @MainActor
 final class TimelineTimeLabelWindowTests: XCTestCase {
     func testRenderedLabelsStaySeparatedAroundTheHourAtAllZooms() throws {
+        let window = makeLayoutWindow()
+        defer { window.close() }
         for hourHeight: CGFloat in [45, 90, 180] {
             for minute in [20 * 60 + 59, 21 * 60, 21 * 60 + 1, 21 * 60 + 9, 21 * 60 + 30] {
-                try check(minute: minute, hourHeight: hourHeight,
+                try check(in: window, minute: minute, hourHeight: hourHeight,
                           screenshot: minute == 21 * 60 + 9 ? "21-09-\(Int(hourHeight))" : nil)
             }
         }
     }
 
     func testRenderedLabelsStaySeparatedAtBothMidnightBoundaries() throws {
+        let window = makeLayoutWindow()
+        defer { window.close() }
         for hourHeight: CGFloat in [45, 90, 180] {
             for minute in [0, 1439] {
-                try check(minute: minute, hourHeight: hourHeight,
+                try check(in: window, minute: minute, hourHeight: hourHeight,
                           screenshot: hourHeight == 90 ? "boundary-\(minute)" : nil)
             }
         }
     }
 
-    private func check(minute: Int, hourHeight: CGFloat, screenshot: String?) throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
+    // cacheDisplay draws an unordered view. Reuse one never-shown window
+    // across all time/scale combinations instead of presenting each sample.
+    private func makeLayoutWindow() -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 560),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    private func check(in window: NSWindow, minute: Int, hourHeight: CGFloat, screenshot: String?) throws {
         let day = LocalDay(year: 2026, month: 10, day: 5)
         let store = TodoStore(fileURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("DayVDO-TimeLabels-\(UUID())/todos.json"))
@@ -34,9 +45,6 @@ final class TimelineTimeLabelWindowTests: XCTestCase {
         XCTAssertTrue(store.upsert(item))
         XCTAssertTrue(store.upsertSchedule(DaySchedule(startDay: day, startMinute: 1255,
             durationMinutes: 180, content: .todo(item.id))))
-        let window = NSWindow(contentRect: NSRect(x: 180, y: 180, width: 680, height: 560),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
         let hosting = NSHostingView(rootView:
             DayTimelineView(day: day, hourHeight: .constant(hourHeight),
                 restoredScrollMinute: .constant(CGFloat(max(0, minute - 90))),
@@ -48,13 +56,14 @@ final class TimelineTimeLabelWindowTests: XCTestCase {
             .preferredColorScheme(.dark)
             .background(Color(nsColor: .windowBackgroundColor)))
         window.contentView = hosting
-        window.makeKeyAndOrderFront(nil)
+        hosting.layoutSubtreeIfNeeded()
         defer {
             window.contentView = nil
-            window.close()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        hosting.layoutSubtreeIfNeeded()
+        XCTAssertFalse(window.isVisible)
         let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
         if let screenshot {

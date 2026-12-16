@@ -56,7 +56,7 @@ actor TodoPersistence {
         if let oldData = try? Data(contentsOf: fileURL) {
             guard oldData != newData else { return }
             if (try? JSONDecoder().decode(TodoSnapshot.self, from: oldData)) != nil {
-                try createBackup(from: oldData)
+                try createBackup(from: oldData, beforeSaving: snapshot.version)
             }
         }
         try newData.write(to: fileURL, options: .atomic)
@@ -119,7 +119,7 @@ actor TodoPersistence {
         try replacement.write(to: fileURL, options: .atomic)
     }
 
-    private func createBackup(from data: Data) throws {
+    private func createBackup(from data: Data, beforeSaving version: Int) throws {
         let root = fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
         let directory = root.appendingPathComponent("Automatic", isDirectory: true)
         for folder in [root, directory] {
@@ -129,9 +129,29 @@ actor TodoPersistence {
         try data.write(to: destination, options: .atomic)
 
         let snapshots = Self.backupFiles(in: directory).sorted { $0.modified > $1.modified }
-        for backup in snapshots.dropFirst(5) {
+        guard snapshots.count > 5 else { return }
+        var keep = Set(snapshots.prefix(5).map(\.url))
+        // 1.0.1 skips every v5 backup. Reserve one of the five slots for
+        // the most recent readable pre-upgrade copy while v5 is required.
+        if version > TodoSnapshot.continuousDateVersion,
+           let compatible = snapshots.first(where: { Self.isCompatibleBackup($0.url) }),
+           !keep.contains(compatible.url) {
+            keep.remove(snapshots[4].url)
+            keep.insert(compatible.url)
+        }
+        for backup in snapshots where !keep.contains(backup.url) {
             try? fileManager.removeItem(at: backup.url)
         }
+    }
+
+    private static func isCompatibleBackup(_ url: URL) -> Bool {
+        struct Header: Decodable { let version: Int? }
+        let decoder = JSONDecoder()
+        guard let data = try? Data(contentsOf: url),
+              let header = try? decoder.decode(Header.self, from: data),
+              (header.version ?? 1) <= TodoSnapshot.continuousDateVersion,
+              let snapshot = try? decoder.decode(TodoSnapshot.self, from: data) else { return false }
+        return !snapshot.items.contains(where: \.requiresMultiDateFormat)
     }
 
     private func prepareBackupDirectory(_ directory: URL) throws {

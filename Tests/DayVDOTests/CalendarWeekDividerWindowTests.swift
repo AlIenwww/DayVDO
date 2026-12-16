@@ -9,11 +9,11 @@ final class CalendarWeekDividerWindowTests: XCTestCase {
         _ = NSApplication.shared
         let probe = DividerProbe()
         let host = NSHostingView(rootView: DividerHarness(probe: probe))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 501),
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 501),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderFront(nil)
+        window.presentForTesting()
         defer { window.contentView = nil; window.close() }
         try await settle(host)
         let divider = try XCTUnwrap(findDivider(in: host))

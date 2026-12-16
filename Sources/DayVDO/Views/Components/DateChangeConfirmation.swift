@@ -18,7 +18,7 @@ private struct DateChangeConfirmationModifier: ViewModifier {
             }
             Button(L10n.string("取消"), role: .cancel) { request = nil }
         } message: { value in
-            Text(L10n.format("原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理新日期范围之外的安排，范围内的安排继续关联此待办。部分超出范围的跨日安排将整段处理。",
+            Text(L10n.format("原日期：%@\n新日期：%@\n需要处理 %lld 段安排。\n\n仅处理落在未选日期的安排。跨日安排只要有一部分落在未选日期，就会整段处理。",
                              range(value.original), range(value.candidate), value.affectedSchedules.count))
         }
         .allowAppTerminationDuringDialog()
@@ -35,11 +35,7 @@ private struct DateChangeConfirmationModifier: ViewModifier {
     }
 
     private func range(_ item: TodoItem) -> String {
-        guard let start = item.startDay, let end = item.dueDay else { return L10n.string("无日期") }
-        func format(_ day: LocalDay) -> String {
-            day.date().formatted(.dateTime.year().month().day().locale(L10n.locale))
-        }
-        return start == end ? format(start) : "\(format(start)) – \(format(end))"
+        item.dates.summary(compact: false)
     }
 }
 

@@ -15,9 +15,7 @@ final class ExperienceWorkloadTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["DAYVDO_EXPERIENCE_WORKLOAD"] == "1" else {
             throw XCTSkip("Enable DAYVDO_EXPERIENCE_WORKLOAD for native Release comparisons")
         }
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.activate(ignoringOtherApps: true)
+        _ = NSApplication.shared
         let rounds = Int(ProcessInfo.processInfo.environment["DAYVDO_EXPERIENCE_ROUNDS"] ?? "5") ?? 5
         for count in [100, 1000] {
             for round in 0..<rounds { try await run(count: count, round: round) }
@@ -50,9 +48,9 @@ final class ExperienceWorkloadTests: XCTestCase {
         let state = ExperienceState(day: day, defaults: defaults)
         let host = NSHostingView(rootView: ExperienceHarness(state: state).environmentObject(store)
             .environmentObject(CalendarTodoSelection()).defaultAppStorage(defaults))
-        let window = NSWindow(contentRect: CGRect(x: 60, y: 60, width: 1080, height: 720),
+        let window = DayVDOTestWindow(contentRect: CGRect(x: 60, y: 60, width: 1080, height: 720),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.presentForTesting()
         state.presentation.feedback.window = window
         defer { state.cache.cancel(); state.presentation.cancelPendingPresentation(); window.contentView = nil; window.close() }
         await settle(host)
