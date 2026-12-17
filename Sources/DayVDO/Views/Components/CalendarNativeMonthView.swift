@@ -333,7 +333,7 @@ struct CalendarNativeMonthView: NSViewRepresentable {
             }
             if event.phase == .ended, let start = gestureStart {
                 gestureRelease = CalendarGestureSnapshot(startRow: start.row, currentRow: row,
-                    duration: now - start.time, releaseVelocityInWeeksPerSecond: releaseVelocity,
+                    releaseVelocity: releaseVelocity,
                     usesPreciseDeltas: event.hasPreciseScrollingDeltas)
             }
             if event.phase.isEmpty && event.momentumPhase.isEmpty || event.momentumPhase == .ended {
@@ -348,17 +348,17 @@ struct CalendarNativeMonthView: NSViewRepresentable {
                 let current = self.row
                 var target = Int(current.rounded())
                 if let released = self.gestureRelease {
-                    let decision = CalendarScrollPolicy.destination(for: released)
+                    let decision = CalendarScrollPolicy.destination(for: released, in: .month)
                     let startMonth = self.parent.calendar.dateInterval(of: .month,
                         for: self.week(Int(released.startRow) + 3).date())?.start ?? self.monthDate
-                    let direction = released.directMovementInWeeks >= 0 ? 1 : -1
+                    let direction = released.movement >= 0 ? 1 : -1
                     let adjacent = self.parent.calendar.date(byAdding: .month, value: direction, to: startMonth)
                     let candidates = (-1...1).compactMap {
                         self.parent.calendar.date(byAdding: .month, value: $0, to: self.monthDate)
                     }.compactMap(self.monthRow)
                     target = CalendarScrollPolicy.targetIndex(for: decision, currentRow: current,
-                        proposedMomentumRow: current, adjacentMonthIndex: adjacent.flatMap(self.monthRow),
-                        monthCandidates: candidates)
+                        proposedMomentumRow: current, adjacentPageIndex: adjacent.flatMap(self.monthRow),
+                        pageCandidates: candidates)
                 }
                 let needsRebase = target < 52 || target > CalendarNativeMonthGeometry.count - 58
                 let targetDay = self.week(Int(view.weekLayout.geometry.clampedRow(CGFloat(target))))
@@ -406,17 +406,19 @@ final class CalendarNativeScrollAnimator: NSObject {
     private struct Run {
         let id = UUID()
         var lastFrame = CACurrentMediaTime()
+        var lastPresentation: CFTimeInterval?
         var elapsed: TimeInterval = 0
         let from: NSPoint
         let to: NSPoint
         let curve: UnitCurve?
+        let timing: CalendarSnapTiming?
         let update: (NSPoint) -> Void
         let completion: (() -> Void)?
     }
     private var run: Run?
 
     func start(from: NSPoint, to: NSPoint, framesPerSecond: Int, curve: UnitCurve? = nil,
-               view: NSView? = nil,
+               view: NSView? = nil, timing: CalendarSnapTiming? = nil,
                update: @escaping (NSPoint) -> Void, completion: (() -> Void)? = nil) {
         cancel()
         guard abs(to.y - from.y) > 0.5 || abs(to.x - from.x) > 0.5 else {
@@ -424,13 +426,27 @@ final class CalendarNativeScrollAnimator: NSObject {
             completion?()
             return
         }
-        run = Run(from: from, to: to, curve: curve, update: update, completion: completion)
+        run = Run(from: from, to: to, curve: curve, timing: timing, update: update, completion: completion)
         // Use the screen for this short run. A window becoming occluded must
         // not suspend the snap and leave the calendar between weeks.
         if let screen = view?.window?.screen {
             let link = screen.displayLink(target: self, selector: #selector(displayFrame(_:)))
+            if timing != nil {
+                let fps = Float(max(1, framesPerSecond))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, fps), maximum: fps, preferred: fps)
+            }
             displayLink = link
             link.add(to: .main, forMode: .common)
+            // A newly installed display link can miss its first refresh.
+            // Start after one frame at most, then let the display take over.
+            if timing != nil {
+                let deadline = Date(timeIntervalSinceNow: 1 / Double(max(60, framesPerSecond)))
+                let first = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.tick(frameInterval: 1 / Double(max(60, framesPerSecond))) }
+                }
+                timer = first
+                RunLoop.main.add(first, forMode: .common)
+            }
             return
         }
         let timer = Timer(timeInterval: 1 / Double(max(30, framesPerSecond)), repeats: true) {
@@ -448,19 +464,42 @@ final class CalendarNativeScrollAnimator: NSObject {
 
     @objc private func displayFrame(_ sender: CADisplayLink) {
         guard displayLink === sender else { return }
-        tick()
+        timer?.invalidate()
+        timer = nil
+        tick(presentation: sender.targetTimestamp, frameInterval: sender.targetTimestamp - sender.timestamp)
     }
 
-    private func tick() {
+    private func tick(presentation: CFTimeInterval? = nil, frameInterval: TimeInterval? = nil) {
         guard var run else { return }
         let now = CACurrentMediaTime()
-        // A slow first layout must not consume the entire snap before the
-        // next draw. Advance by at most one 30 Hz frame per presentation.
-        run.elapsed += min(1.0 / 30, now - run.lastFrame)
+        let duration = run.timing?.duration ?? 0.24
+        if run.timing != nil {
+            // Pace positions for display, independent of when a busy main
+            // thread receives each callback. Never repay a stall in one jump.
+            let interval = min(1.0 / 50, max(1.0 / 240, frameInterval ?? 1.0 / 60))
+            let step: TimeInterval
+            if let presentation, let previous = run.lastPresentation {
+                step = presentation - previous
+            } else if run.elapsed == 0 {
+                step = interval
+            } else {
+                // The first-frame timer may have already painted this refresh.
+                step = min(interval, now - run.lastFrame)
+            }
+            run.lastPresentation = presentation
+            if step < interval * 0.5 {
+                self.run = run
+                return
+            }
+            run.elapsed += min(step, interval * 1.2, duration / 10)
+        } else {
+            run.elapsed += min(1.0 / 30, duration / 7, now - run.lastFrame)
+        }
         run.lastFrame = now
         self.run = run
-        let progress = min(1, run.elapsed / 0.24)
-        let eased = CGFloat(run.curve?.value(at: progress) ?? (1 - pow(1 - progress, 3)))
+        let progress = min(1, run.elapsed / duration)
+        let eased = CGFloat(run.timing?.value(at: progress)
+            ?? run.curve?.value(at: progress) ?? (1 - pow(1 - progress, 3)))
         run.update(NSPoint(x: run.from.x + (run.to.x - run.from.x) * eased,
                            y: run.from.y + (run.to.y - run.from.y) * eased))
         if progress >= 1, self.run?.id == run.id {

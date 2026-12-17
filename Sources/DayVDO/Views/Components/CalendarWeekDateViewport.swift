@@ -56,6 +56,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
         private var pendingNavigation: LocalDay?
         private var visibleDay: LocalDay?
         private var environment = EnvironmentValues()
+        private var titlePreview: CalendarTitlePreview? { environment[CalendarTitlePreview.self] }
         private var layingOut = false
         private var publication: Task<Void, Never>?
         private var hasRenderedContent = false
@@ -68,6 +69,13 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             self.view = view
             view.resized = { [weak self] in self?.resize() }
             view.scroll.scrolled = { [weak self] in self?.scrolled() }
+            view.scroll.snapTargetChanged = { [weak self] column in
+                guard let self else { return }
+                // The fourth day determines the month of a seven-day viewport.
+                self.titlePreview?.destination = column.map {
+                    self.anchor.adding(days: $0 - self.radius * 7 + 3).date()
+                }
+            }
             view.scroll.settled = { [weak self] in self?.settled() }
             view.resolveDay = { [weak self] point in
                 guard let self, let view = self.view, self.columnWidth > 0,
@@ -183,7 +191,9 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             let day = anchor.adding(days: offset)
             guard day != visibleDay else { return }
             visibleDay = day
-            publish(day)
+            // The adjacent views are already mounted. Publishing every
+            // crossed day during a snap relays layout through SwiftUI.
+            if view.scroll.motion != .snapping { publish(day) }
         }
         private func publish(_ day: LocalDay, settled: Bool = false) {
             publication?.cancel()
@@ -195,6 +205,9 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
                     host.activity.isActive = active.contains(index)
                 }
                 self.parent.visibleDayChanged(day)
+                // A tracking update can already be queued when a flick starts.
+                // Keep the preview until the settled range has been published.
+                if self.view?.scroll.motion != .snapping { self.titlePreview?.destination = nil }
                 if settled { self.parent.settledAtDay(day) }
             }
         }
@@ -206,6 +219,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             guard let day = visibleDay else { return }
             pendingNavigation = nil
             displayedFirstDay = day
+            publish(day)
             parent.settledAtDay(day)
             if abs(anchor.distance(to: day)) >= (radius - 4) * 7 { rebase(to: day); scroll(to: day) }
         }
@@ -217,6 +231,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             view?.endDrag(settles: false)
             publication?.cancel(); view?.scroll.stop()
             view?.resized = nil; view?.scroll.scrolled = nil; view?.scroll.settled = nil
+            view?.scroll.snapTargetChanged = nil
             view?.resolveDay = nil
             // These hosting views have their own SwiftUI graphs. Empty them
             // before detaching so a window/environment change cannot lay out
@@ -308,7 +323,7 @@ final class CalendarWeekNativeViewport: NSView {
     final class FlippedView: NSView { override var isFlipped: Bool { true } }
 }
 
-/// Routes just the horizontal gesture out of nested vertical panes. Native
+/// Routes just the horizontal gesture out of nested vertical panes.
 /// The OS supplies momentum deltas; only this clip view applies their movement.
 final class CalendarWeekHorizontalScrollView: NSScrollView {
     enum Motion { case idle, tracking, waitingForMomentum, momentum, snapping, settled }
@@ -317,6 +332,7 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
     var leadingInset: CGFloat = 0
     var animatesScroll = true
     var scrolled: (() -> Void)?
+    var snapTargetChanged: ((Int?) -> Void)?
     var settled: (() -> Void)?
     private var monitor: Any?
     private var boundsObserver: NSObjectProtocol?
@@ -325,9 +341,8 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
     private var contactTime: TimeInterval?
     private var ignoresMomentum = false
     private var processingWheel = false
-    private var start: (row: CGFloat, time: TimeInterval)?
-    private var samples: [(row: CGFloat, time: TimeInterval)] = []
-    private var release: CalendarGestureSnapshot?
+    private var gesture: CalendarScrollGesture?
+    private var momentum: CalendarScrollMomentum?
     private var fallback: Timer?
     private let animator = CalendarNativeScrollAnimator()
     private var row: CGFloat { (contentView.bounds.minX + leadingInset) / columnWidth }
@@ -364,38 +379,54 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
             resetGesture(); ignoresMomentum = false
             contactTime = event.timestamp
         }
-        if !event.momentumPhase.isEmpty && ignoresMomentum { return true }
+        if !event.momentumPhase.isEmpty {
+            // Late inertia must never pick an axis for a fresh finger contact.
+            if horizontal == false { return false }
+            if ignoresMomentum { return true }
+            if horizontal == nil { return abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) }
+        }
         if horizontal == nil || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
             if max(abs(event.scrollingDeltaX), abs(event.scrollingDeltaY)) > 0.01 {
                 horizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             }
         }
-        guard horizontal == true else { return false }
-        if start == nil && (event.phase.contains(.ended) || event.phase.contains(.cancelled)) { return true }
+        guard horizontal == true else {
+            // A touch may interrupt a snap and turn into a vertical scroll.
+            // Align the interrupted date without capturing the inner pane.
+            if contactTime != nil, motion == .idle,
+               horizontal == false || !event.phase.isDisjoint(with: [.ended, .cancelled]) {
+                contactTime = nil
+                if abs(row.rounded() - row) * columnWidth > 0.5 { snap() }
+            }
+            return false
+        }
+        if gesture == nil && (event.phase.contains(.ended) || event.phase.contains(.cancelled)) { return true }
         processingWheel = true; defer { processingWheel = false }
         if !event.momentumPhase.isEmpty {
             guard motion == .waitingForMomentum || motion == .momentum else { return true }
-            fallback?.invalidate(); motion = .momentum
+            fallback?.invalidate()
+            motion = .momentum
             move(with: event)
-            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { snap() }
+            if !event.momentumPhase.isDisjoint(with: [.ended, .cancelled]) {
+                snap()
+            } else if let projected = momentum?.advance(to: row, time: event.timestamp, grid: .week) {
+                snap(projected: projected)
+            } else {
+                scheduleFallback(after: CalendarScrollMomentum.inactivityTimeout) { [weak self] in self?.snap() }
+            }
             return true
         }
         if motion != .tracking {
             animator.cancel(); fallback?.invalidate(); ignoresMomentum = false
-            motion = .tracking; start = (row, contactTime ?? event.timestamp)
-            release = nil; samples = [(row, event.timestamp)]
+            motion = .tracking
+            gesture = CalendarScrollGesture(row: row, time: contactTime ?? event.timestamp)
+            contactTime = nil
+            momentum = nil
         }
         move(with: event)
-        // Use event timestamps and a 100 ms sample window, as month view does.
-        // A final zero-delta release must not turn a fast flick into a slow drag.
-        if abs(event.scrollingDeltaX) > 0.01 {
-            samples.append((row, event.timestamp))
-            while samples.count > 2 && event.timestamp - samples[1].time > CalendarScrollPolicy.velocitySampleWindow {
-                samples.removeFirst()
-            }
-        }
+        gesture?.record(row: row, time: event.timestamp)
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            finishDirect(at: event.timestamp, precise: event.hasPreciseScrollingDeltas)
+            finishDirect(at: event.timestamp, precise: event.hasPreciseScrollingDeltas && !event.phase.contains(.cancelled))
         } else if event.phase.isEmpty {
             // Mouse wheels have no release phases. Coalesce their ticks, without
             // cancelling an animation on every tick or delaying phased gestures.
@@ -413,45 +444,46 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
         reflectScrolledClipView(contentView)
     }
     private func finishDirect(at time: TimeInterval, precise: Bool) {
-        guard motion == .tracking, let start else { return }
-        let first = samples.first ?? (row, time)
-        let last = samples.last ?? first
-        let velocity = (last.row - first.row) / CGFloat(max(0.001, last.time - first.time))
-        let snapshot = CalendarGestureSnapshot(startRow: start.row, currentRow: row,
-            duration: max(0, time - start.time), releaseVelocityInWeeksPerSecond: velocity,
-            usesPreciseDeltas: precise)
-        release = snapshot
-        if CalendarWeekScrollPolicy.weekSnapDirection(for: snapshot) != nil {
+        guard motion == .tracking, let gesture else { return }
+        let release = gesture.release(row: row, time: time, precise: precise)
+        self.gesture = nil
+        if case .momentumPage = CalendarScrollPolicy.destination(for: release, in: .week) {
+            momentum = CalendarScrollMomentum(release: release, time: time)
             motion = .waitingForMomentum
-            scheduleFallback { [weak self] in
-                guard let self, self.motion == .waitingForMomentum else { return }
-                self.snap()
-            }
-        } else { snap() }
+            scheduleFallback { [weak self] in self?.snap() }
+        } else {
+            snap(direct: release)
+        }
     }
-    private func scheduleFallback(_ action: @escaping @MainActor () -> Void) {
+    private func scheduleFallback(after delay: TimeInterval = CalendarScrollMomentum.initialWait,
+                                  _ action: @escaping @MainActor () -> Void) {
         fallback?.invalidate()
-        let timer = Timer(timeInterval: 0.032, repeats: false) { _ in
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in
             MainActor.assumeIsolated { action() }
         }
         fallback = timer
         RunLoop.main.add(timer, forMode: .common)
     }
-    private func snap() {
+    private func snap(direct: CalendarGestureSnapshot? = nil, projected: CGFloat? = nil) {
         guard motion != .snapping && motion != .settled else { return }
         fallback?.invalidate(); ignoresMomentum = true; motion = .snapping
-        let target = CalendarWeekScrollPolicy.targetDay(release: release, currentDay: row)
+        let release = direct ?? momentum?.release
+        let target = CalendarWeekScrollPolicy.targetDay(release: release, currentDay: projected ?? row)
+        let timing = CalendarSnapTiming(distance: CGFloat(target) - row,
+            velocity: momentum?.velocity ?? direct?.releaseVelocity ?? 0, grid: .week)
         let maximum = max(-leadingInset, (documentView?.bounds.width ?? 0) - bounds.width)
         let x = min(maximum, max(-leadingInset, CGFloat(target) * columnWidth - leadingInset))
-        start = nil; release = nil; samples.removeAll()
-        scroll(to: CGPoint(x: x, y: 0), animated: true) { [weak self] in
+        snapTargetChanged?(Int(((x + leadingInset) / columnWidth).rounded()))
+        gesture = nil; momentum = nil
+        scroll(to: CGPoint(x: x, y: 0), animated: true, timing: timing) { [weak self] in
             guard let self else { return }
             self.motion = .settled
             self.settled?()
         }
     }
 
-    func scroll(to target: NSPoint, animated: Bool, completion: @escaping () -> Void) {
+    func scroll(to target: NSPoint, animated: Bool, timing: CalendarSnapTiming? = nil,
+                completion: @escaping () -> Void) {
         let apply: (NSPoint) -> Void = { [weak self] point in
             guard let self else { return }
             self.contentView.scroll(to: point)
@@ -460,7 +492,7 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
         if animated && animatesScroll && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animator.start(from: contentView.bounds.origin, to: target,
                 framesPerSecond: window?.screen?.maximumFramesPerSecond ?? 60, curve: .easeInOut,
-                update: apply, completion: completion)
+                view: self, timing: timing, update: apply, completion: completion)
         } else {
             animator.cancel()
             apply(target)
@@ -469,9 +501,10 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
     }
     func resetGesture() {
         if motion != .idle { ignoresMomentum = true }
+        if motion == .snapping { snapTargetChanged?(nil) }
         fallback?.invalidate(); animator.cancel()
         motion = .idle; horizontal = nil; contactTime = nil
-        start = nil; release = nil; samples.removeAll()
+        gesture = nil; momentum = nil
     }
     func scrollDuringDrag(days: Int, update: @escaping () -> Void) {
         let maximum = max(-leadingInset, (documentView?.bounds.width ?? 0) - bounds.width)
@@ -551,27 +584,21 @@ extension NSView {
 }
 
 enum CalendarWeekScrollPolicy {
-    private static let minimumWeekFlickDistance: CGFloat = 2.5
-    private static let weekSnapTolerance: CGFloat = 1.5
-
-    static func weekSnapDirection(for release: CalendarGestureSnapshot) -> CalendarScrollDirection? {
-        let movement = release.directMovementInWeeks
-        guard abs(movement) >= minimumWeekFlickDistance,
-              case let .momentumMonth(direction) = CalendarScrollPolicy.destination(for: release),
-              direction == CalendarScrollDirection(signedMovement: movement) else { return nil }
-        return direction
-    }
-
     static func targetDay(release: CalendarGestureSnapshot?, currentDay: CGFloat) -> Int {
         guard let release else { return Int(currentDay.rounded()) }
-        let movement = release.directMovementInWeeks
-        guard let direction = CalendarScrollDirection(signedMovement: movement) else {
-            return Int(release.startRow.rounded())
+        let decision = CalendarScrollPolicy.destination(for: release, in: .week)
+        // The document's origin is the first weekday from the user's calendar.
+        // The center column identifies the displayed week after a partial drag.
+        let startWeek = Int(floor((release.startRow + 3) / 7))
+        let adjacent: Int?
+        switch decision {
+        case .adjacentPage(let direction), .momentumPage(let direction):
+            adjacent = (startWeek + direction.rawValue) * 7
+        default:
+            adjacent = nil
         }
-        if let flickDirection = weekSnapDirection(for: release) {
-            let boundary = CalendarScrollPolicy.nearestWeekIndex(for: currentDay / 7, direction: flickDirection) * 7
-            if abs(CGFloat(boundary) - currentDay) <= weekSnapTolerance { return boundary }
-        }
-        return CalendarScrollPolicy.nearestWeekIndex(for: currentDay, direction: direction)
+        let lower = Int(floor(currentDay / 7)) * 7
+        return CalendarScrollPolicy.targetIndex(for: decision, currentRow: release.currentRow,
+            proposedMomentumRow: currentDay, adjacentPageIndex: adjacent, pageCandidates: [lower, lower + 7])
     }
 }

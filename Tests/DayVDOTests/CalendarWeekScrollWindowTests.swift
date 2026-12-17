@@ -4,32 +4,35 @@ import XCTest
 @testable import DayVDO
 
 final class CalendarWeekScrollPolicyTests: XCTestCase {
-    func testSlowDragStopsAtADayEvenWithReleaseSpike() {
-        XCTAssertEqual(target(start: 364, end: 365.2, duration: 0.8, velocity: 6), 365)
-        XCTAssertEqual(target(start: 364, end: 362.8, duration: 0.8, velocity: -6), 363)
+    func testSlowDragStopsAtADayAndTinyFlicksReturnToStart() {
+        XCTAssertEqual(target(start: 364, end: 365.2, velocity: 5), 365)
+        XCTAssertEqual(target(start: 364, end: 362.8, velocity: -5), 363)
+        XCTAssertEqual(target(start: 364, end: 364.41, velocity: 40), 364)
+        XCTAssertEqual(target(start: 364, end: 363.59, velocity: -40), 364)
     }
-    func testShortFlickStopsAtANearbyDayEvenWithFastRelease() {
-        XCTAssertEqual(target(start: 364, end: 365.1, duration: 0.12, velocity: 9), 365)
-        XCTAssertEqual(target(start: 364, end: 361.9, duration: 0.12, velocity: -20), 362)
-        XCTAssertEqual(target(start: 365, end: 365.8, duration: 0.12, velocity: -9), 366)
+    func testShortFlickAdvancesToTheAdjacentWeekUnlessReversed() {
+        XCTAssertEqual(target(start: 364, end: 365.1, velocity: 9), 371)
+        XCTAssertEqual(target(start: 364, end: 361.9, velocity: -20), 357)
+        XCTAssertEqual(target(start: 366, end: 367.1, velocity: 9), 371)
+        XCTAssertEqual(target(start: 365, end: 365.8, velocity: -9), 366)
     }
     func testLongFlickUsesDeceleratedPositionAndSnapsToWeek() {
-        XCTAssertEqual(target(start: 364, end: 369, duration: 0.12, velocity: 20, current: 385.6), 385)
-        XCTAssertEqual(target(start: 364, end: 359, duration: 0.12, velocity: -20, current: 343.4), 343)
+        XCTAssertEqual(target(start: 364, end: 369, velocity: 20, current: 385.6), 385)
+        XCTAssertEqual(target(start: 364, end: 359, velocity: -20, current: 343.4), 343)
     }
-    func testLongFlickFarFromWeekBoundaryOrWithAReversedReleaseUsesDaySnap() {
-        XCTAssertEqual(target(start: 364, end: 367, duration: 0.12, velocity: 20), 367)
-        XCTAssertEqual(target(start: 364, end: 359, duration: 0.12, velocity: -20, current: 346.4), 346)
-        XCTAssertEqual(target(start: 364, end: 368, duration: 0.12, velocity: -20), 368)
+    func testLongFlickAlwaysFindsAWeekBoundaryUnlessReversed() {
+        XCTAssertEqual(target(start: 364, end: 367, velocity: 20), 371)
+        XCTAssertEqual(target(start: 364, end: 359, velocity: -20, current: 346.4), 343)
+        XCTAssertEqual(target(start: 364, end: 368, velocity: -20), 368)
     }
     func testCoarseWheelAndStationaryGestureDoNotJumpAWeek() {
-        XCTAssertEqual(target(start: 364, end: 365.1, duration: 0.12, velocity: 9, precise: false), 365)
-        XCTAssertEqual(target(start: 364, end: 364.005, duration: 0.12, velocity: 0), 364)
+        XCTAssertEqual(target(start: 364, end: 365.1, velocity: 9, precise: false), 365)
+        XCTAssertEqual(target(start: 364, end: 364.005, velocity: 0), 364)
     }
-    private func target(start: CGFloat, end: CGFloat, duration: TimeInterval, velocity: CGFloat,
+    private func target(start: CGFloat, end: CGFloat, velocity: CGFloat,
                         precise: Bool = true, current: CGFloat? = nil) -> Int {
         CalendarWeekScrollPolicy.targetDay(release: .init(startRow: start, currentRow: end,
-            duration: duration, releaseVelocityInWeeksPerSecond: velocity, usesPreciseDeltas: precise),
+            releaseVelocity: velocity, usesPreciseDeltas: precise),
             currentDay: current ?? end)
     }
 }
@@ -225,13 +228,14 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         }
         func checkSnap(to end: CGFloat, checkPaint: Bool = false) async throws {
             let from = row
+            let trace = SnapTrace(pane.contentView, axis: \.minY)
             let direction: CGFloat = end > from ? 1 : -1
             var steps = [from]
             // Capture the actual colored stripe, including under a slow draw.
             // A moving clip origin alone does not guarantee the cards moved.
             var paint: [CGFloat] = []
             if checkPaint { paint.append(try XCTUnwrap(paintedMarker())) }
-            for _ in 0..<26 {
+            for _ in 0..<48 {
                 try await Task.sleep(for: .milliseconds(13))
                 host.layoutSubtreeIfNeeded()
                 if abs(row - steps.last!) > 0.005 {
@@ -242,7 +246,9 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
                         paint.append(y)
                     }
                 }
+                if !input.isMoving { break }
             }
+            trace.checkSteps()
             print("SNAP start=\(from) end=\(end) intermediate=\(steps.count - 2)")
             if checkPaint {
                 print("SNAP_PAINT", paint)
@@ -301,12 +307,37 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         XCTAssertEqual(row, 8, accuracy: 0.03)
         try await checkSnap(to: 9)
 
+        // A paused release must keep the current month, even after a fast move.
+        send(0, 1, 1)
+        send(height * 0.8, 2, 0.04)
+        send(0, 4, 0.13)
+        try await checkSnap(to: 8)
+        // A tiny high-speed brush returns to the starting row.
+        send(0, 1, 1)
+        send(-height * 0.25, 2, 0.02)
+        send(0, 4, 0.01)
+        try await checkSnap(to: 8)
+
+        // Slow native momentum hands off before its last, zero-delta event.
+        send(0, 1, 1)
+        send(height * 2.4, 2, 0.08)
+        send(0, 4, 0.01)
+        send(height * 0.96, 0, 0.01, momentum: 1)
+        send(3, 0, 0.018, momentum: 2)
+        send(1, 0, 0.018, momentum: 2)
+        XCTAssertTrue(input.snapping)
+        let handoff = row
+        send(20, 0, 0.02, momentum: 2)
+        send(0, 0, 0.01, momentum: 3)
+        XCTAssertEqual(row, handoff, accuracy: 0.01)
+        try await checkSnap(to: 4)
+
         store.settings.disabledAnimations.insert(.calendarScroll)
         try await settle(host)
         send(0, 1, 1)
-        send(height * 0.66, 2, 0.45)
-        send(0, 4, 0.12)
-        XCTAssertEqual(row, 8, accuracy: 0.012)
+        send(-height * 0.66, 2, 0.05)
+        send(0, 4, 0.01)
+        XCTAssertEqual(row, 9, accuracy: 0.012)
     }
 
     func testZoomKeepsCenterAndAxisTogetherInWeekAndDay() async throws {
@@ -569,6 +600,34 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             XCTAssertEqual(pane.contentView.bounds.minY, todoPane.contentView.bounds.minY, accuracy: 1,
                 "Empty and populated adjacent weeks share a vertical task viewport")
         }
+        // Flick from the lower timeline while the task list is scrolled.
+        // Both panes must travel by the same amount throughout the snap.
+        let baseX = pager.contentView.bounds.minX
+        let listX = todoPane.convert(todoPane.bounds, to: host).minX
+        let timelineX = pane.convert(pane.bounds, to: host).minX
+        let paneY = pane.convert(pane.bounds, to: host).midY
+        let point = host.convert(CGPoint(x: dateViewport.midX, y: paneY), to: nil)
+        let time = ProcessInfo.processInfo.systemUptime
+        for (phase, dx, elapsed) in [(1, 0, 0.0), (2, -85, 0.055), (4, 0, 0.065)] {
+            _ = router.route(wheel(dx: CGFloat(dx), dy: 0, phase: Int64(phase), point: point,
+                                   at: time + elapsed, in: window), pressedMouseButtons: 0)
+        }
+        let trace = SnapTrace(pager.contentView, axis: \.minX)
+        var positions = Set<CGFloat>()
+        for _ in 0..<32 {
+            try await Task.sleep(for: .milliseconds(15))
+            host.layoutSubtreeIfNeeded()
+            let delta = pager.contentView.bounds.minX - baseX
+            positions.insert(delta)
+            XCTAssertEqual(todoPane.convert(todoPane.bounds, to: host).minX, listX - delta, accuracy: 1)
+            XCTAssertEqual(pane.convert(pane.bounds, to: host).minX, timelineX - delta, accuracy: 1)
+            XCTAssertEqual(axis.convert(axis.bounds, to: host), axisFrame)
+            XCTAssertEqual(axis.contentView.bounds.minY, 810, accuracy: 1)
+            XCTAssertEqual(todoPane.contentView.bounds.minY, 100, accuracy: 1)
+        }
+        trace.checkSteps()
+        XCTAssertGreaterThan(positions.count, 4)
+        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700 - 54, accuracy: 1)
         probe.navigationDate = day.adding(days: 7).date()
         probe.navigationID = UUID()
         try await settle(host)
@@ -600,38 +659,36 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         try await settle(host)
         let pager = try XCTUnwrap(scrollViews(host).first { ($0.documentView?.bounds.width ?? 0) > 1400 })
         let router = try XCTUnwrap(findRouter(host))
-        for step in 0...12 {
-            _ = router.route(wheel(dx: step == 0 || step == 12 ? 0 : -8, dy: 0,
-                phase: step == 0 ? 1 : (step == 12 ? 4 : 2), in: window), pressedMouseButtons: 0)
-            try await Task.sleep(for: .milliseconds(8))
+        var time = ProcessInfo.processInfo.systemUptime
+        func send(_ dx: CGFloat, phase: Int64 = 0, momentum: Int64 = 0) {
+            time += 0.01
+            _ = router.route(wheel(dx: dx, dy: 0, phase: phase, momentum: momentum,
+                                    at: time, in: window), pressedMouseButtons: 0)
         }
+        send(0, phase: 1)
+        for _ in 0..<11 { send(-8, phase: 2) }
+        send(0, phase: 4)
         try await settle(host)
-        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 1))
-        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 700 + 100, accuracy: 1)
-        for step in 0...12 {
-            _ = router.route(wheel(dx: step == 0 || step == 12 ? 0 : -50, dy: 0,
-                phase: step == 0 ? 1 : (step == 12 ? 4 : 2), in: window), pressedMouseButtons: 0)
-            try await Task.sleep(for: .milliseconds(8))
-        }
-        let releasedX = pager.contentView.bounds.minX
-        // OS-generated inertia is not reproduced by a CGEvent wrapper. Move
-        // the actual clip view through its momentum destination while feeding
-        // phases, verifying that settling waits for the final momentum event.
-        for step in 0...30 {
-            let event = wheel(dx: step == 30 ? 0 : -30, dy: 0, phase: 0,
-                momentum: step == 0 ? 1 : (step == 30 ? 3 : 2), in: window)
-            if step == 30 { XCTAssertEqual(event.momentumPhase, .ended) }
-            XCTAssertTrue(router.route(event, pressedMouseButtons: 0))
-            if step < 30 {
-                pager.contentView.scroll(to: CGPoint(x: releasedX + CGFloat(step + 1) * 25, y: 0))
-                pager.reflectScrolledClipView(pager.contentView)
-                XCTAssertEqual(probe.firstDay, probe.original.adding(days: 1))
-            }
-            try await Task.sleep(for: .milliseconds(15))
-        }
+        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 7))
+        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700, accuracy: 1)
+
+        send(0, phase: 1)
+        for _ in 0..<11 { send(-50, phase: 2) }
+        send(0, phase: 4)
+        send(-50, momentum: 1)
+        for _ in 0..<12 { send(-50, momentum: 2) }
+        XCTAssertEqual(router.motion, .momentum)
+        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 7))
+        send(-4, momentum: 2)
+        send(-2, momentum: 2)
+        XCTAssertEqual(router.motion, .snapping, "Take over the tail before the OS sends its final event")
+        let handoff = pager.contentView.bounds.minX
+        send(-20, momentum: 2)
+        send(0, momentum: 3)
+        XCTAssertEqual(pager.contentView.bounds.minX, handoff, accuracy: 0.01)
         try await settle(host)
-        XCTAssertEqual(pager.contentView.bounds.minX, 54 * 700, accuracy: 1)
-        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 14))
+        XCTAssertEqual(pager.contentView.bounds.minX, 55 * 700, accuracy: 1)
+        XCTAssertEqual(probe.firstDay, probe.original.adding(days: 21))
     }
 
     func testScrollOnlyRefreshReusesHostedWeeksAndContentChangesStillUpdateThem() {
@@ -724,7 +781,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: time + 0.14, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "A duplicate release cannot restart the gesture")
         try await settle(host)
-        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 700 + 100, accuracy: 1)
+        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700, accuracy: 1)
 
         let slow = time + 1
         _ = pager.route(wheel(dx: 0, dy: 0, phase: 1, at: slow, in: window), pressedMouseButtons: 0)
@@ -732,7 +789,256 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         _ = pager.route(wheel(dx: 0, dy: 0, phase: 4, at: slow + 0.8, in: window), pressedMouseButtons: 0)
         XCTAssertEqual(pager.motion, .snapping, "Slow release also starts immediately")
         try await settle(host)
-        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 700 + 200, accuracy: 1)
+        XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700 + 100, accuracy: 1)
+    }
+
+    func testCalendarTitleTransition() async throws {
+        _ = NSApplication.shared
+        defer { L10n.configure(language: .system) }
+        for mode in [CalendarDisplayMode.month, .week] {
+            let probe = CalendarModeProbe()
+            probe.mode = mode.rawValue
+            probe.month = LocalDay(year: 2026, month: 9, day: 21).date()
+            probe.selected = probe.month
+            let store = TodoStore(practiceSnapshot: .init(items: [], projects: [], tags: [], settings: .init()))
+            store.settings.startWeekOnMonday = true
+            L10n.configure(language: mode == .month ? .simplifiedChinese : .english)
+            let host = NSHostingView(rootView: CalendarModeHarness(probe: probe).environmentObject(store)
+                .background(.white).environment(\.colorScheme, .light))
+            let window = DayVDOTestWindow(contentRect: NSRect(x: 20, y: 20, width: 940, height: 720),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.presentForTesting()
+            defer {
+                probe.monthCache.cancel()
+                probe.weekCache.cancel()
+                window.contentView = nil
+                window.close()
+            }
+            try await settle(host)
+
+            // Only sample the month glyphs. The grid behind the bar also
+            // changes during a flick, so comparing whole images is misleading.
+            func monthInk() throws -> Int {
+                host.layoutSubtreeIfNeeded()
+                let rect = NSRect(x: mode == .month ? 80 : 20, y: 10, width: mode == .month ? 26 : 88, height: 32)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+                host.cacheDisplay(in: rect, to: bitmap)
+                var ink = 0
+                for y in 0..<bitmap.pixelsHigh {
+                    for x in 0..<bitmap.pixelsWide {
+                        if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                           color.alphaComponent > 0.5, color.brightnessComponent < 0.5 { ink += 1 }
+                    }
+                }
+                return ink
+            }
+
+            let before = try monthInk()
+            XCTAssertGreaterThan(before, 0)
+            let pager = findRouter(host)
+            let input = monthInput(host)
+            var time = ProcessInfo.processInfo.systemUptime
+            func send(_ phase: Int64, delta: CGFloat = 0, after dt: Double = 0) throws {
+                time += dt
+                let event = wheel(dx: mode == .week ? delta : 0, dy: mode == .month ? delta : 0,
+                                  phase: phase, at: time, in: window)
+                if mode == .week {
+                    _ = try XCTUnwrap(pager).route(event, pressedMouseButtons: 0)
+                } else {
+                    XCTAssertTrue(try XCTUnwrap(input).route(event, pressedMouseButtons: 0))
+                }
+            }
+            func flick(_ delta: CGFloat) throws {
+                try send(1, after: 1)
+                try send(2, delta: delta, after: 0.06)
+                try send(4, after: 0.01)
+            }
+            try flick(-110)
+            // Sample starting at release. Waiting for probe.month here
+            // would skip the entire interval where the title used to lag.
+            var frames = Set([before])
+            var changedWhileSnapping = false
+            for _ in 0..<28 {
+                try await Task.sleep(for: .milliseconds(18))
+                let snapping = mode == .month ? input?.snapping == true : pager?.motion == .snapping
+                let ink = try monthInk()
+                if snapping && abs(ink - before) > before / 20 { changedWhileSnapping = true }
+                frames.insert(ink)
+                if !snapping { break }
+            }
+            try await settle(host)
+            XCTAssertEqual(LocalDay(probe.month).month, 10)
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                XCTAssertTrue(changedWhileSnapping, "Title waited for \(mode) to stop")
+                XCTAssertGreaterThan(frames.count, 2, "Missing intermediate \(mode) title")
+                // Catch another page turn and reverse it before it lands.
+                func offset() throws -> CGFloat {
+                    if let pager { return pager.contentView.bounds.minX }
+                    return try XCTUnwrap(input?.enclosingScrollView).contentView.bounds.minY
+                }
+                let october = try monthInk()
+                let start = try offset()
+                try flick(110)
+                try await Task.sleep(for: .milliseconds(65))
+                try send(1, after: 0.065)
+                try send(2, delta: offset() - start, after: 0.35)
+                try send(4, after: 0.15)
+                try await settle(host)
+                XCTAssertEqual(LocalDay(probe.month).month, 10)
+                XCTAssertEqual(try monthInk(), october, accuracy: 5, "Stale title after interruption in \(mode)")
+            }
+
+            store.settings.disabledAnimations.insert(.calendarScroll)
+            try await settle(host)
+            probe.month = LocalDay(year: 2027, month: 1, day: 1).date()
+            try await Task.sleep(for: .milliseconds(55))
+            let immediate = try monthInk()
+            try await settle(host)
+            XCTAssertEqual(try monthInk(), immediate)
+        }
+    }
+
+    private func monthInput(_ view: NSView) -> CalendarMonthScrollInput? {
+        (view as? CalendarMonthScrollInput) ?? view.subviews.lazy.compactMap(monthInput).first
+    }
+
+    func testMonthResizeSwitchingViewsAndTodayCancelPendingSnaps() async throws {
+        _ = NSApplication.shared
+        let probe = CalendarModeProbe()
+        let store = TodoStore(practiceSnapshot: .init(items: [], projects: [], tags: [], settings: .init()))
+        store.settings.startWeekOnMonday = false
+        let calendar = AppCalendar.make(locale: L10n.locale, startsOnMonday: false)
+        let host = NSHostingView(rootView: CalendarModeHarness(probe: probe).environmentObject(store))
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 50, y: 50, width: 940, height: 720),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.presentForTesting()
+        defer {
+            probe.monthCache.cancel()
+            probe.weekCache.cancel()
+            window.contentView = nil
+            window.close()
+        }
+        func todayControl(_ node: NSView) -> NSSegmentedControl? {
+            if let control = node as? NSSegmentedControl, control.segmentCount == 3,
+               control.label(forSegment: 0) == L10n.string("今天") { return control }
+            return node.subviews.lazy.compactMap(todayControl).first
+        }
+        func pressToday() throws {
+            let control = try XCTUnwrap(todayControl(host))
+            let cell = try XCTUnwrap(control.cell)
+            let buttons = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+            let today = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == L10n.string("今天") })
+            // On a non-key window AppKit can dispatch the segment action and
+            // return false. Verify the resulting selected date and viewport.
+            _ = today.accessibilityPerformPress()
+        }
+        func flickMonth() throws {
+            let input = try XCTUnwrap(monthInput(host))
+            let time = ProcessInfo.processInfo.systemUptime
+            for (phase, dy, dt) in [(1, 0, 0.0), (2, -95, 0.06), (4, 0, 0.07)] {
+                let event = wheel(dx: 0, dy: CGFloat(dy), phase: Int64(phase), at: time + dt, in: window)
+                XCTAssertTrue(input.route(event, pressedMouseButtons: 0))
+            }
+            XCTAssertTrue(input.snapping)
+        }
+        try await settle(host)
+        let initial = probe.session.topWeek
+        try flickMonth()
+        try await settle(host)
+        let landed = try XCTUnwrap(probe.session.topWeek)
+        XCTAssertNotEqual(landed, initial)
+        window.setContentSize(NSSize(width: 1000, height: 810))
+        try await settle(host)
+        XCTAssertEqual(probe.session.topWeek, landed)
+        try flickMonth()
+        try await Task.sleep(for: .milliseconds(50))
+        probe.mode = CalendarDisplayMode.week.rawValue
+        try await settle(host)
+        let pager = try XCTUnwrap(findRouter(host))
+        let viewport = try XCTUnwrap(pager.superview as? CalendarWeekNativeViewport)
+        let firstColumn = CGPoint(x: 64, y: 90)
+        func firstDay(of date: Date) throws -> LocalDay {
+            LocalDay(try XCTUnwrap(calendar.dateInterval(of: .weekOfYear, for: date)?.start))
+        }
+        XCTAssertNil(monthInput(host))
+        XCTAssertEqual(viewport.day(at: firstColumn), try firstDay(of: probe.selected))
+        let time = ProcessInfo.processInfo.systemUptime
+        for (phase, dx, dt) in [(1, 0, 0.0), (2, -110, 0.06), (4, 0, 0.07)] {
+            _ = pager.route(wheel(dx: CGFloat(dx), dy: 0, phase: Int64(phase), at: time + dt, in: window),
+                            pressedMouseButtons: 0)
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertNotEqual(LocalDay(probe.selected), LocalDay(.now))
+        try pressToday()
+        try await settle(host)
+        XCTAssertEqual(LocalDay(probe.selected), LocalDay(.now))
+        XCTAssertEqual(viewport.day(at: firstColumn), try firstDay(of: .now))
+        probe.mode = CalendarDisplayMode.month.rawValue
+        try await settle(host)
+        XCTAssertNil(findRouter(host))
+        let expected = try XCTUnwrap(CalendarMonthGrid.dates(containing: .now, calendar: calendar).first)
+        XCTAssertEqual(probe.session.topWeek, LocalDay(expected))
+        try flickMonth()
+        try await Task.sleep(for: .milliseconds(60))
+        try pressToday()
+        try await settle(host)
+        XCTAssertEqual(probe.session.topWeek, LocalDay(expected))
+    }
+
+    func testWeekPausesReverseFlicksAndRepeatedPageTurns() async throws {
+        let (host, window, pager) = try await fixture()
+        defer { window.contentView = nil; window.close() }
+        let start = pager.contentView.bounds.minX
+        var time = ProcessInfo.processInfo.systemUptime
+        func send(_ dx: CGFloat, phase: Int64, delay: Double, momentum: Int64 = 0) {
+            time += delay
+            _ = pager.route(wheel(dx: dx, dy: 0, phase: phase, momentum: momentum, at: time, in: window),
+                            pressedMouseButtons: 0)
+        }
+        func stroke(_ dx: CGFloat, pause: Double = 0.01) {
+            send(0, phase: 1, delay: 0.4)
+            send(dx, phase: 2, delay: 0.06)
+            send(0, phase: 4, delay: pause)
+        }
+        // A quick initial movement that stops under the fingers is a day drag.
+        stroke(-85, pause: 0.12)
+        try await settle(host)
+        XCTAssertEqual(pager.contentView.bounds.minX, start + 100, accuracy: 1)
+        stroke(-90)
+        try await settle(host)
+        XCTAssertEqual(pager.contentView.bounds.minX, start + 700, accuracy: 1)
+        stroke(-90)
+        try await Task.sleep(for: .milliseconds(85))
+        let intermediate = pager.contentView.bounds.minX
+        XCTAssertGreaterThan(intermediate, start + 700)
+        XCTAssertLessThan(intermediate, start + 1400)
+        send(0, phase: 1, delay: 0.1)
+        send(70, phase: 2, delay: 0.035)
+        let finger = pager.contentView.bounds.minX
+        XCTAssertEqual(finger, intermediate - 70, accuracy: 1)
+        send(-80, phase: 0, delay: 0.005, momentum: 2)
+        XCTAssertEqual(pager.contentView.bounds.minX, finger, accuracy: 0.01)
+        send(0, phase: 4, delay: 0.01)
+        try await settle(host)
+        let landing = pager.contentView.bounds.minX
+        XCTAssertLessThan(landing, finger)
+        XCTAssertEqual((landing - start).truncatingRemainder(dividingBy: 700), 0, accuracy: 1)
+        // An old inertial tick between contact and the first vertical delta
+        // cannot turn the new vertical scroll into a horizontal gesture.
+        send(0, phase: 1, delay: 0.1)
+        send(-70, phase: 0, delay: 0.01, momentum: 2)
+        let vertical = wheel(dx: 0, dy: -50, phase: 2, at: time + 0.02, in: window)
+        XCTAssertFalse(pager.route(vertical, pressedMouseButtons: 0))
+        XCTAssertEqual(pager.contentView.bounds.minX, landing, accuracy: 1)
+        pager.animatesScroll = false
+        stroke(95)
+        XCTAssertEqual(pager.contentView.bounds.minX, landing - 700, accuracy: 1)
+        stroke(95)
+        XCTAssertEqual(pager.contentView.bounds.minX, landing - 1400, accuracy: 1)
     }
 
     func testLongFlickWaitsOnlyForMomentumAndNewContactInterruptsSnap() async throws {
@@ -839,6 +1145,61 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             view.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
         }
+    }
+}
+
+/// Observe every applied step, including refreshes between test samples.
+@MainActor
+private final class SnapTrace: NSObject {
+    private let axis: KeyPath<CGRect, CGFloat>
+    private var positions: [CGFloat]
+
+    init(_ clip: NSClipView, axis: KeyPath<CGRect, CGFloat>) {
+        self.axis = axis
+        positions = [clip.bounds[keyPath: axis]]
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(moved(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    @objc private func moved(_ event: Notification) {
+        guard let clip = event.object as? NSClipView else { return }
+        let point = clip.bounds[keyPath: axis]
+        if point != positions.last { positions.append(point) }
+    }
+
+    func checkSteps(file: StaticString = #filePath, line: UInt = #line) {
+        NotificationCenter.default.removeObserver(self)
+        let distance = abs(positions.last! - positions[0])
+        let steps = zip(positions, positions.dropFirst()).map { abs($1 - $0) }
+        XCTAssertGreaterThan(steps.count, 4, file: file, line: line)
+        // A late frame cannot consume more than 10% of the duration at
+        // twice the average speed. Allow one point for pixel rounding.
+        XCTAssertLessThanOrEqual(steps.max() ?? 0, distance * 0.20 + 1, "\(steps)", file: file, line: line)
+        XCTAssertLessThanOrEqual(steps.last ?? 0, distance * 0.01 + 1, "\(steps)", file: file, line: line)
+    }
+}
+
+@MainActor
+private final class CalendarModeProbe: ObservableObject {
+    @Published var mode = CalendarDisplayMode.month.rawValue
+    @Published var selected = LocalDay(.now).adding(days: -35).date()
+    @Published var month = LocalDay(.now).adding(days: -35).date()
+    let session = CalendarTimelineSession()
+    let monthCache = CalendarWindowCache()
+    let weekCache = CalendarWindowCache()
+    let presentation = CalendarWeekPresentationCache()
+    let position = CalendarWeekViewportPosition()
+}
+
+private struct CalendarModeHarness: View {
+    @ObservedObject var probe: CalendarModeProbe
+    var body: some View {
+        CalendarView(editingItem: .constant(nil), filter: .constant(.init()), visibility: .init(showCompleted: true),
+            columnVisibility: .constant(.all), selectedDate: $probe.selected, currentMonth: $probe.month,
+            weekPosition: probe.position, isInspectorPresented: .constant(false), windowCache: probe.monthCache,
+            weekCache: probe.weekCache, weekPresentationCache: probe.presentation, timelineSession: probe.session,
+            practiceDisplayMode: $probe.mode)
     }
 }
 

@@ -11,23 +11,147 @@ enum CalendarScrollDirection: Int, Equatable {
     }
 }
 
+/// A unit is one date column in week view or one week row in month view.
+enum CalendarScrollGrid: CGFloat {
+    case week = 7
+    case month = 6
+}
+
 struct CalendarGestureSnapshot: Equatable {
     let startRow: CGFloat
     let currentRow: CGFloat
-    let duration: TimeInterval
-    let releaseVelocityInWeeksPerSecond: CGFloat
+    let releaseVelocity: CGFloat
     let usesPreciseDeltas: Bool
 
-    var directMovementInWeeks: CGFloat {
+    var movement: CGFloat {
         currentRow - startRow
+    }
+}
+
+/// Measure only actual movement. A zero-delta finger lift is not a velocity
+/// sample, and a pause before lifting must clear the last flick.
+struct CalendarScrollGesture {
+    private let start: CGFloat
+    private var samples: [(row: CGFloat, time: TimeInterval)]
+
+    init(row: CGFloat, time: TimeInterval) {
+        start = row
+        samples = [(row, time)]
+    }
+
+    mutating func record(row: CGFloat, time: TimeInterval) {
+        guard let last = samples.last, time >= last.time, row != last.row else { return }
+        samples.append((row, time))
+        let cutoff = time - CalendarScrollPolicy.velocitySampleWindow
+        while samples.count > 2 && samples[1].time <= cutoff { samples.removeFirst() }
+    }
+
+    func release(row: CGFloat, time: TimeInterval, precise: Bool) -> CalendarGestureSnapshot {
+        var velocity: CGFloat = 0
+        let cutoff = time - CalendarScrollPolicy.velocitySampleWindow
+        if samples.count > 1, let last = samples.last, time - last.time < CalendarScrollPolicy.velocitySampleWindow {
+            // Interpolate the oldest interval across the 100 ms cutoff, so an
+            // old slow or reversed segment does not dominate the last stroke.
+            let index = samples.dropLast().lastIndex { $0.time <= cutoff } ?? 0
+            let first = samples[index]
+            let second = samples[index + 1]
+            let elapsed = last.time - max(cutoff, first.time)
+            if elapsed > 0 {
+                let fraction = max(0, cutoff - first.time) / max(0.001, second.time - first.time)
+                let origin = first.row + (second.row - first.row) * fraction
+                velocity = (last.row - origin) / CGFloat(elapsed)
+            } else if last.time == first.time, time > first.time {
+                // A short flick may arrive entirely in the began event.
+                velocity = (last.row - first.row) / CGFloat(time - first.time)
+            }
+        }
+        return CalendarGestureSnapshot(startRow: start, currentRow: row, releaseVelocity: velocity,
+                                       usesPreciseDeltas: precise)
+    }
+}
+
+/// Follow native inertia at full speed. Once it has slowed for consecutive
+/// samples, use the short remaining coast to choose the page before it stops.
+struct CalendarScrollMomentum {
+    static let initialWait: TimeInterval = 0.032
+    static let inactivityTimeout: TimeInterval = 0.15
+
+    let release: CalendarGestureSnapshot
+    private var lastRow: CGFloat
+    private var lastTime: TimeInterval
+    private var slowSamples = 0
+    private(set) var velocity: CGFloat
+
+    init(release: CalendarGestureSnapshot, time: TimeInterval) {
+        self.release = release
+        lastRow = release.currentRow
+        lastTime = time
+        velocity = release.releaseVelocity
+    }
+
+    mutating func advance(to row: CGFloat, time: TimeInterval, grid: CalendarScrollGrid) -> CGFloat? {
+        guard time > lastTime else { return nil }
+        let speed = (row - lastRow) / CGFloat(time - lastTime)
+        lastRow = row
+        lastTime = time
+        velocity = speed
+        slowSamples = abs(speed) / grid.rawValue < CalendarScrollPolicy.fastFlickVelocity ? slowSamples + 1 : 0
+        guard slowSamples >= 2 else { return nil }
+        return row + speed * 0.12
+    }
+}
+
+/// Blend two distance curves with the same endpoint and zero acceleration
+/// at both ends. Only the animation uses these speeds, never the page choice.
+struct CalendarSnapTiming {
+    let duration: TimeInterval
+    private let grid: CalendarScrollGrid
+    private let carry: Double
+
+    init(distance: CGFloat, velocity: CGFloat, grid: CalendarScrollGrid) {
+        self.grid = grid
+        let fraction = min(1, Double(abs(distance) / grid.rawValue))
+        // Shorten page turns more than small alignment corrections.
+        let pageDuration = grid == .week ? 0.33 : 0.36
+        duration = 0.12 + (pageDuration - 0.12) * pow(fraction, 0.63)
+        let slope = distance == 0 ? 0 : Double(velocity / distance) * duration
+        carry = min(1, max(0, slope / 2))
+    }
+
+    func value(at progress: Double) -> Double {
+        if progress <= 0 { return 0 }
+        if progress >= 1 { return 1 }
+        let t = progress
+        // Integrate a smoothstep ramp on either side of the cruise.
+        // Reach cruising speed earlier on the shorter horizontal turn,
+        // leaving enough time to brake gently in both views.
+        let rise = grid == .week ? 0.26 : 0.30
+        let fall = grid == .week ? 0.54 : 0.48
+        let cruise = 1 / (1 - (rise + fall) / 2)
+        let fromRest: Double
+        if t < rise {
+            fromRest = cruise * rise * Self.integral(t / rise)
+        } else if t > 1 - fall {
+            fromRest = 1 - cruise * fall * Self.integral((1 - t) / fall)
+        } else {
+            fromRest = cruise * (t - rise / 2)
+        }
+        // A fast release already has speed. Start at twice the mean speed
+        // and decelerate throughout, with no overshoot or rebound.
+        let coasting = 2 * (t - Self.integral(t))
+        return fromRest + carry * (coasting - fromRest)
+    }
+
+    private static func integral(_ t: Double) -> Double {
+        t * t * t * (1 - 0.5 * t)
     }
 }
 
 enum CalendarScrollDestination: Equatable {
     case none
-    case nearestWeek(direction: CalendarScrollDirection?)
-    case adjacentMonth(direction: CalendarScrollDirection)
-    case momentumMonth(direction: CalendarScrollDirection)
+    case nearestUnit(direction: CalendarScrollDirection?)
+    case adjacentPage(direction: CalendarScrollDirection)
+    case momentumPage(direction: CalendarScrollDirection)
 }
 
 enum CalendarScrollPolicy {
@@ -45,10 +169,9 @@ enum CalendarScrollPolicy {
     static let stationaryThreshold: CGFloat = 0.01
     static let viewportResizeTolerance: CGFloat = 0.5
     static let viewportAnchorTolerance: CGFloat = 0.1
-    static let fastFlickVelocity: CGFloat = 3
-    static let longFlickDistance: CGFloat = 2
-    static let precisionDragMinimumDuration: TimeInterval = 0.35
-    static let precisionDragMaximumAverageVelocity: CGFloat = 3
+    static let minimumFlickFraction: CGFloat = 0.06
+    static let fastFlickVelocity: CGFloat = 0.8
+    static let longFlickFraction: CGFloat = 1.0 / 3
     static let velocitySampleWindow: TimeInterval = 0.1
     static let directionalCachePadding = 4
     static let maximumPredictiveDistance = 12
@@ -85,34 +208,23 @@ enum CalendarScrollPolicy {
     }
 
     static func destination(
-        for snapshot: CalendarGestureSnapshot
+        for snapshot: CalendarGestureSnapshot, in grid: CalendarScrollGrid
     ) -> CalendarScrollDestination {
-        let movement = snapshot.directMovementInWeeks
-        guard abs(movement) >= stationaryThreshold else { return .none }
-
-        let movementDirection = CalendarScrollDirection(signedMovement: movement)
-        let averageVelocity = abs(movement) / CGFloat(max(snapshot.duration, 0.001))
-        let isPrecisionDrag = snapshot.duration >= precisionDragMinimumDuration
-            && averageVelocity <= precisionDragMaximumAverageVelocity
-
-        guard snapshot.usesPreciseDeltas,
-              !isPrecisionDrag,
-              abs(snapshot.releaseVelocityInWeeksPerSecond) >= fastFlickVelocity else {
-            return .nearestWeek(direction: movementDirection)
+        guard let direction = CalendarScrollDirection(signedMovement: snapshot.movement) else { return .none }
+        let fraction = abs(snapshot.movement) / grid.rawValue
+        let speed = snapshot.releaseVelocity * CGFloat(direction.rawValue) / grid.rawValue
+        // A slow release, a reversal or a tiny brush can only align to a unit.
+        // Allow for subtraction of large virtual document positions at cutoffs.
+        let epsilon: CGFloat = 1e-9
+        guard snapshot.usesPreciseDeltas, fraction + epsilon >= minimumFlickFraction,
+              speed + epsilon >= fastFlickVelocity else {
+            return .nearestUnit(direction: direction)
         }
-
-        let releaseDirection = CalendarScrollDirection(
-            signedMovement: snapshot.releaseVelocityInWeeksPerSecond
-        ) ?? movementDirection
-        guard let direction = releaseDirection else { return .none }
-
-        if abs(movement) < longFlickDistance {
-            return .adjacentMonth(direction: direction)
-        }
-        return .momentumMonth(direction: direction)
+        return fraction > longFlickFraction + epsilon
+            ? .momentumPage(direction: direction) : .adjacentPage(direction: direction)
     }
 
-    static func nearestWeekIndex(
+    static func nearestUnitIndex(
         for rowPosition: CGFloat,
         direction: CalendarScrollDirection?
     ) -> Int {
@@ -125,7 +237,7 @@ enum CalendarScrollPolicy {
         return Int(rowPosition.rounded())
     }
 
-    static func nearestMonthIndex(
+    static func nearestPageIndex(
         for rowPosition: CGFloat,
         candidates: [Int],
         direction: CalendarScrollDirection?
@@ -152,23 +264,27 @@ enum CalendarScrollPolicy {
         for destination: CalendarScrollDestination,
         currentRow: CGFloat,
         proposedMomentumRow: CGFloat,
-        adjacentMonthIndex: Int?,
-        monthCandidates: [Int]
+        adjacentPageIndex: Int?,
+        pageCandidates: [Int]
     ) -> Int {
         switch destination {
         case .none:
-            return nearestWeekIndex(for: currentRow, direction: nil)
-        case let .nearestWeek(direction: direction):
-            return nearestWeekIndex(for: currentRow, direction: direction)
-        case let .adjacentMonth(direction: direction):
-            return adjacentMonthIndex
-                ?? nearestWeekIndex(for: currentRow, direction: direction)
-        case let .momentumMonth(direction: direction):
-            return nearestMonthIndex(
-                for: proposedMomentumRow,
-                candidates: monthCandidates,
-                direction: direction
-            ) ?? nearestWeekIndex(for: proposedMomentumRow, direction: direction)
+            return nearestUnitIndex(for: currentRow, direction: nil)
+        case let .nearestUnit(direction: direction):
+            return nearestUnitIndex(for: currentRow, direction: direction)
+        case let .adjacentPage(direction: direction):
+            return adjacentPageIndex
+                ?? nearestUnitIndex(for: currentRow, direction: direction)
+        case let .momentumPage(direction: direction):
+            let closest = nearestPageIndex(for: proposedMomentumRow, candidates: pageCandidates,
+                                           direction: direction)
+            // A long throw without enough system inertia should still advance
+            // a page instead of springing back to the starting boundary.
+            guard let adjacentPageIndex else {
+                return closest ?? nearestUnitIndex(for: proposedMomentumRow, direction: direction)
+            }
+            guard let closest else { return adjacentPageIndex }
+            return direction == .later ? max(closest, adjacentPageIndex) : min(closest, adjacentPageIndex)
         }
     }
 
