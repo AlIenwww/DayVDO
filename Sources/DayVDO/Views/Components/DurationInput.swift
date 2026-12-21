@@ -1,16 +1,13 @@
 import SwiftUI
 
-/// Empty fields clear the estimate. The editor also keeps its unsaved draft in sync while typing.
+/// Report each edit to the owner of the draft, including an explicit clear.
 struct DurationInput: View {
     var minutes: Int?
     var unit: EstimatedDurationUnit
-    var updatesDraft = false
-    var onValidityChange: (Bool) -> Void = { _ in }
-    var dismissPopover: (() -> Void)?
-    var onCommit: (Int?) -> Void
+    var zeroIsEmpty = false
+    var onEdit: (EstimatedDurationUnit.Input.Value) -> Void
     @State private var input = EstimatedDurationUnit.Input()
     @State private var invalid = false
-    @State private var hasUncommittedInput = false
     private enum Field: Hashable { case hours, minutes }
     @FocusState private var focused: Field?
 
@@ -33,7 +30,7 @@ struct DurationInput: View {
             if minutes != nil || !input.hours.isEmpty || !input.minutes.isEmpty {
                 Button {
                     reload(nil)
-                    onCommit(nil)
+                    onEdit(.empty)
                 } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless)
                     .help(L10n.string("清除预计时长"))
@@ -41,17 +38,10 @@ struct DurationInput: View {
         }
         .textFieldStyle(.roundedBorder)
         .controlSize(.small)
-        .onSubmit(submit)
-        // AppKit may send Return to the card's window while its duration popover is open.
-        .editorReturnSubmission(enabled: dismissPopover != nil, includesPresentingWindow: true, submit: submit)
         .onChange(of: focused) { _, value in
-            if value == nil { commit() }
+            if value == nil, !invalid { reload(parsed.applying(to: minutes)) }
         }
         .onAppear { reload(minutes) }
-        .onDisappear {
-            // A transient popover can disappear before the field loses focus.
-            if dismissPopover != nil { commit() }
-        }
         .onChange(of: unit) { _, _ in reload(minutes) }
         .onChange(of: minutes) { _, value in if focused == nil { reload(value) } }
         .overlay(alignment: .bottom) {
@@ -62,48 +52,28 @@ struct DurationInput: View {
         }
     }
 
+    private var parsed: EstimatedDurationUnit.Input.Value {
+        input.value(in: unit, locale: L10n.locale, zeroIsEmpty: zeroIsEmpty)
+    }
+
     private func field(_ keyPath: WritableKeyPath<EstimatedDurationUnit.Input, String>) -> Binding<String> {
         Binding(get: { input[keyPath: keyPath] }, set: { value in
             guard input[keyPath: keyPath] != value else { return }
             input[keyPath: keyPath] = value
-            hasUncommittedInput = true
-            if updatesDraft { commit(normalize: false) }
+            let result = parsed
+            invalid = result == .invalid
+            onEdit(result)
         })
     }
 
     private func reload(_ minutes: Int?) {
         input = .init(minutes: minutes, unit: unit, locale: L10n.locale)
-        if dismissPopover != nil, unit == .mixed {
+        if zeroIsEmpty, unit == .mixed {
             // Leave zero components as placeholders so deleting "30" from 0 h 30 min clears the estimate.
             if input.hours == "0" { input.hours = "" }
             if input.minutes == "0" { input.minutes = "" }
         }
-        hasUncommittedInput = false
         invalid = false
-        onValidityChange(true)
-    }
-
-    private func submit() {
-        if commit() { dismissPopover?() }
-    }
-
-    @discardableResult
-    private func commit(normalize: Bool = true) -> Bool {
-        guard hasUncommittedInput else { return true }
-        let value: Int?
-        switch input.value(in: unit, locale: L10n.locale) {
-        case .empty: value = nil
-        case let .minutes(total): value = total
-        case .invalid:
-            invalid = true
-            onValidityChange(false)
-            return false
-        }
-        invalid = false
-        onValidityChange(true)
-        if value != minutes { onCommit(value) }
-        if normalize { reload(value) }
-        return true
     }
 }
 

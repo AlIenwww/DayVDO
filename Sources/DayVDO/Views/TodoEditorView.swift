@@ -112,9 +112,10 @@ struct TodoEditorView: View {
                             .frame(width: 20)
                         Text(L10n.string("预计时长"))
                         Spacer()
-                        DurationInput(minutes: draft.estimatedMinutes, unit: store.settings.estimatedDurationUnit,
-                                      updatesDraft: true,
-                                      onValidityChange: { isEstimateValid = $0 }) { draft.estimatedMinutes = $0 }
+                        DurationInput(minutes: draft.estimatedMinutes, unit: store.settings.estimatedDurationUnit) { value in
+                            isEstimateValid = value != .invalid
+                            draft.estimatedMinutes = value.applying(to: draft.estimatedMinutes)
+                        }
                     }
                     .padding(.horizontal, 20)
                     .frame(height: 46)

@@ -334,6 +334,7 @@ private struct PlanningTodoRow: View {
     @State private var isHovered = false
     @State private var isDurationHovered = false
     @State private var isEditingDuration = false
+    @State private var durationChange: EstimatedDurationUnit.Input.Value?
     @State private var confirmsDeletion = false
     @FocusState private var rowFocused: Bool
 
@@ -426,9 +427,14 @@ private struct PlanningTodoRow: View {
                         Text(L10n.string("预计时长"))
                             .font(.headline)
                         DurationInput(minutes: item.estimatedMinutes, unit: store.settings.estimatedDurationUnit,
-                                      dismissPopover: { isEditingDuration = false }, onCommit: updateDuration)
+                                      zeroIsEmpty: true) { durationChange = $0 }
                     }
                     .padding(14)
+                    .onSubmit { isEditingDuration = false }
+                    .editorReturnSubmission(includesPresentingWindow: true) { isEditingDuration = false }
+                }
+                .onChange(of: isEditingDuration) { _, presented in
+                    if !presented { finishDurationEdit() }
                 }
 
                 HStack(spacing: 4) {
@@ -489,7 +495,11 @@ private struct PlanningTodoRow: View {
             return .handled
         }
         .guideTarget(.row(item.id))
-        .onKeyPress(.return) { arrange(item); return .handled }
+        .onKeyPress(.return, phases: .down) { _ in
+            if isEditingDuration { isEditingDuration = false }
+            else { arrange(item) }
+            return .handled
+        }
         .accessibilityAction(named: L10n.string("安排时间…")) { arrange(item) }
         .onDrag { PlanningTodoTransfer.provider(for: item.id) }
         .contextMenu {
@@ -597,9 +607,13 @@ private struct PlanningTodoRow: View {
         }
     }
 
-    private func updateDuration(_ minutes: Int?) {
-        guard store.canModify, var updated = store.item(withID: snapshot.id),
-              minutes != updated.estimatedMinutes else { return }
+    // The card outlives the popover. Save once when it closes, regardless of
+    // whether the field editor resigns focus before or after dismissal.
+    private func finishDurationEdit() {
+        defer { durationChange = nil }
+        guard let durationChange, store.canModify, var updated = store.item(withID: snapshot.id) else { return }
+        let minutes = durationChange.applying(to: updated.estimatedMinutes)
+        guard minutes != updated.estimatedMinutes else { return }
         updated.estimatedMinutes = minutes
         _ = store.upsert(updated)
     }

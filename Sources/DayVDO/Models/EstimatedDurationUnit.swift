@@ -49,9 +49,17 @@ enum EstimatedDurationUnit: String, Codable, CaseIterable, Identifiable, Sendabl
 
         enum Value: Equatable {
             case empty, invalid, minutes(Int)
+
+            func applying(to previous: Int?) -> Int? {
+                switch self {
+                case .empty: nil
+                case .invalid: previous
+                case .minutes(let total): total
+                }
+            }
         }
 
-        func value(in unit: EstimatedDurationUnit, locale: Locale) -> Value {
+        func value(in unit: EstimatedDurationUnit, locale: Locale, zeroIsEmpty: Bool = false) -> Value {
             let hours = hours.trimmingCharacters(in: .whitespacesAndNewlines)
             let minutes = minutes.trimmingCharacters(in: .whitespacesAndNewlines)
             if hours.isEmpty && minutes.isEmpty { return .empty }
@@ -63,6 +71,7 @@ enum EstimatedDurationUnit: String, Codable, CaseIterable, Identifiable, Sendabl
                       pieces.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
                       let decimal = Decimal(string: pieces.joined(separator: "."), locale: Locale(identifier: "en_US_POSIX"))
                 else { return .invalid }
+                if zeroIsEmpty && decimal == 0 { return .empty }
                 var scaled = decimal * 60
                 var rounded = Decimal()
                 NSDecimalRound(&rounded, &scaled, 0, .plain)
@@ -73,6 +82,7 @@ enum EstimatedDurationUnit: String, Codable, CaseIterable, Identifiable, Sendabl
                       let m = Int(minutes.isEmpty ? "0" : minutes), m >= 0,
                       h <= (Int.max - m) / 60 else { return .invalid }
                 let total = h * 60 + m
+                if zeroIsEmpty && total == 0 { return .empty }
                 return total > 0 ? .minutes(total) : .invalid
             }
         }
