@@ -10,7 +10,9 @@ final class CalendarTitlePreview {
 
 struct CalendarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var nativeHeaderHeight: CGFloat = 0
+    private static let minimumToolbarHeight: CGFloat = 54
+    private static let weekdayHeight: CGFloat = 32
+    @State private var toolbarHeight = Self.minimumToolbarHeight
     @EnvironmentObject private var store: TodoStore
     @Binding var editingItem: TodoItem?
     @Binding var filter: TodoFilterState
@@ -21,14 +23,16 @@ struct CalendarView: View {
     @AppStorage("calendarDisplayMode") private var storedDisplayMode = CalendarDisplayMode.month.rawValue
     @StateObject private var selection = CalendarTodoSelection()
     let weekPosition: CalendarWeekViewportPosition
-    @State private var navigationRequest: CalendarNavigationRequest?
+    @State private var monthNavigation: CalendarNavigationRequest?
+    @State private var weekNavigation: CalendarNavigationRequest?
+    @State private var preloadAlternate = false
     @State private var visibleWeekFirstDay: LocalDay?
     @State private var titlePreview = CalendarTitlePreview()
     @State private var requestedWeekFirstDay: LocalDay?
     @State private var isDatePickerPresented = false
     @State private var datePickerSelection = Date.now
     @Binding var isInspectorPresented: Bool
-    @ObservedObject var windowCache: CalendarWindowCache
+    let windowCache: CalendarWindowCache
     let weekCache: CalendarWindowCache
     let weekPresentationCache: CalendarWeekPresentationCache
     let timelineSession: CalendarTimelineSession
@@ -49,89 +53,114 @@ struct CalendarView: View {
         return Array(symbols[offset...] + symbols[..<offset])
     }
 
-    var body: some View {
-        Group {
-            if displayMode == CalendarDisplayMode.week.rawValue {
-                CalendarWeekView(
-                    calendar: calendar, visibility: visibility, selectedDate: $selectedDate,
-                    position: weekPosition,
-                    windowCache: weekCache,
-                    presentationCache: weekPresentationCache,
-                    navigationID: navigationRequest?.id, navigationDate: navigationRequest?.date,
-                    visibleRangeChanged: { day in
-                        visibleWeekFirstDay = day
-                        let month = monthStart(for: day.adding(days: 3).date(timeZone: calendar.timeZone))
-                        if !calendar.isDate(currentMonth, equalTo: month, toGranularity: .month) { currentMonth = month }
-                    },
-                    rangeSettled: { requestedWeekFirstDay = nil },
-                    createTodo: createTodo, changeTodo: changeTodo,
-                    editTodo: { editingItem = $0 },
+    @ViewBuilder private func grid(_ mode: CalendarDisplayMode) -> some View {
+        if mode == .week {
+            CalendarWeekView(
+                calendar: calendar, visibility: visibility, selectedDate: $selectedDate,
+                position: weekPosition,
+                windowCache: weekCache,
+                presentationCache: weekPresentationCache,
+                navigationID: weekNavigation?.id, navigationDate: weekNavigation?.date,
+                visibleRangeChanged: { day in
+                    visibleWeekFirstDay = day
+                    let month = monthStart(for: day.adding(days: 3).date(timeZone: calendar.timeZone))
+                    if !calendar.isDate(currentMonth, equalTo: month, toGranularity: .month) { currentMonth = month }
+                },
+                rangeSettled: { requestedWeekFirstDay = nil },
+                createTodo: createTodo, changeTodo: changeTodo,
+                editTodo: { editingItem = $0 },
+                showMore: showDayDetails
+            )
+        } else if CalendarNativeMonthExperiment.isEnabled {
+            GeometryReader { viewport in
+                CalendarNativeMonthView(
+                    calendar: calendar, visibility: visibility,
+                    topInset: toolbarHeight + Self.weekdayHeight,
+                    displayedMonth: currentMonth, selectedDate: selectedDate,
+                    navigationID: monthNavigation?.id, navigationDate: monthNavigation?.date,
+                    session: timelineSession,
+                    select: { selectedDate = $0.date() },
+                    visibleMonthChanged: { currentMonth = $0 },
+                    create: createTodo, change: changeTodo,
+                    edit: { editingItem = $0 },
                     showMore: showDayDetails
                 )
-            } else if CalendarNativeMonthExperiment.isEnabled {
-                GeometryReader { viewport in
-                    CalendarNativeMonthView(
-                        calendar: calendar, visibility: visibility,
-                        topInset: nativeHeaderHeight,
-                        displayedMonth: currentMonth, selectedDate: selectedDate,
-                        navigationID: navigationRequest?.id, navigationDate: navigationRequest?.date,
+                .id(CalendarViewportIdentity(firstWeekday: calendar.firstWeekday,
+                    timeZoneIdentifier: calendar.timeZone.identifier))
+            }
+            // Extend the measuring container too, so its safe-area inset
+            // includes the fixed controls and the native view can draw
+            // scrolling rows behind the entire title/weekday strip.
+            .ignoresSafeArea(.container, edges: .top)
+        } else {
+            GeometryReader { viewport in
+                // NavigationSplitView first proposes an ideal height too small
+                // for the six date headers. Build the grid at its real size.
+                if viewport.size.height >= CalendarTimeline.minimumViewportHeight {
+                    CalendarTimeline(
+                        calendar: calendar,
+                        visibility: visibility,
+                        displayedMonth: currentMonth,
+                        selectedDate: selectedDate,
+                        navigationRequest: monthNavigation,
+                        store: store,
+                        windowCache: windowCache,
                         session: timelineSession,
-                        select: { selectedDate = $0.date() },
-                        visibleMonthChanged: { currentMonth = $0 },
-                        create: createTodo, change: changeTodo,
-                        edit: { editingItem = $0 },
+                        onSelectDate: { selectedDate = $0 },
+                        onVisibleMonthChange: { currentMonth = $0 },
+                        createTodo: createTodo, changeTodo: changeTodo,
+                        editTodo: { editingItem = $0 },
                         showMore: showDayDetails
                     )
-                    .id(CalendarViewportIdentity(firstWeekday: calendar.firstWeekday,
-                        timeZoneIdentifier: calendar.timeZone.identifier))
-                }
-                // Extend the measuring container too, so its safe-area inset
-                // includes the fixed controls and the native view can draw
-                // scrolling rows behind the entire title/weekday strip.
-                .ignoresSafeArea(.container, edges: .top)
-            } else {
-                GeometryReader { viewport in
-                    // NavigationSplitView first proposes an ideal height too small
-                    // for the six date headers. Build the grid at its real size.
-                    if viewport.size.height >= CalendarTimeline.minimumViewportHeight {
-                        CalendarTimeline(
-                            calendar: calendar,
-                            visibility: visibility,
-                            displayedMonth: currentMonth,
-                            selectedDate: selectedDate,
-                            navigationRequest: navigationRequest,
-                            store: store,
-                            windowCache: windowCache,
-                            session: timelineSession,
-                            onSelectDate: { selectedDate = $0 },
-                            onVisibleMonthChange: { currentMonth = $0 },
-                            createTodo: createTodo, changeTodo: changeTodo,
-                            editTodo: { editingItem = $0 },
-                            showMore: showDayDetails
-                        )
-                        .id(CalendarViewportIdentity(
-                            firstWeekday: calendar.firstWeekday,
-                            timeZoneIdentifier: calendar.timeZone.identifier
-                        ))
-                        // Recreate row layout when all week heights change; the
-                        // session restores the same top week into the new viewport.
-                        .id(viewport.size.height)
-                    }
+                    .id(CalendarViewportIdentity(
+                        firstWeekday: calendar.firstWeekday,
+                        timeZoneIdentifier: calendar.timeZone.identifier
+                    ))
+                    // Recreate row layout when all week heights change; the
+                    // session restores the same top week into the new viewport.
+                    .id(viewport.size.height)
                 }
             }
         }
-        .environment(titlePreview)
-        .pageTopBar(blendsNativeContent: CalendarNativeMonthExperiment.isEnabled
-                    && displayMode == CalendarDisplayMode.month.rawValue) {
-            VStack(spacing: 0) {
-                calendarToolbar
-                if displayMode == CalendarDisplayMode.month.rawValue {
-                    weekdayHeader
+    }
+
+    var body: some View {
+        CalendarGridHost(mode: CalendarDisplayMode(rawValue: displayMode) ?? .month,
+                         preloadAlternate: preloadAlternate) { mode in
+            // The scroll view and its entire top inset must share a hosting
+            // view for the system to blend the rows beneath both bars.
+            grid(mode)
+                .pageTopBar(blendsNativeContent: CalendarNativeMonthExperiment.isEnabled && mode == .month) {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: toolbarHeight)
+                        if mode == .month { weekdayHeader }
+                    }
                 }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                nativeHeaderHeight = height
-            }
+        }
+        // Let each hosted scroll edge blend beneath the window toolbar too.
+        // Keep the date controls below the toolbar by adding them afterwards.
+        .ignoresSafeArea(.container, edges: .top)
+        .overlay(alignment: .top) {
+            // Keep a single set of controls and one date popover across pages.
+            calendarToolbar
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
+        }
+        .environment(titlePreview)
+        .task(id: displayMode, priority: .utility) {
+            guard !preloadAlternate, !CalendarNativeMonthExperiment.isEnabled else { return }
+            // Finish the initial calendar layout before preparing the other grid.
+            let other = displayMode == CalendarDisplayMode.week.rawValue ? CalendarDisplayMode.month : .week
+            prepareMode(other.rawValue)
+            // Do not start a second layout in the middle of a click or a
+            // trackpad gesture. A mode change cancels this task as well.
+            repeat {
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                guard !Task.isCancelled else { return }
+                guard let event = NSApp.currentEvent, event.window != nil,
+                      [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .scrollWheel, .magnify].contains(event.type),
+                      ProcessInfo.processInfo.systemUptime - event.timestamp < 0.35 else { break }
+            } while true
+            preloadAlternate = true
         }
         .environmentObject(selection)
         .onAppear { selection.day = LocalDay(selectedDate) }
@@ -160,8 +189,8 @@ struct CalendarView: View {
             titlePreview.destination = nil
             requestedWeekFirstDay = nil
             visibleWeekFirstDay = nil
-            currentMonth = monthStart(for: selectedDate)
-            timelineSession.topWeek = nil
+            let nextMonth = monthStart(for: selectedDate)
+            if currentMonth != nextMonth { currentMonth = nextMonth }
             navigate(to: selectedDate)
         }
         .inspector(isPresented: $isInspectorPresented) {
@@ -170,7 +199,9 @@ struct CalendarView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                CalendarDisplayModePicker(selection: practiceDisplayMode ?? $storedDisplayMode).guideTarget(.mode)
+                CalendarDisplayModePicker(selection: practiceDisplayMode ?? $storedDisplayMode,
+                                          animates: store.settings.animates(.calendarScroll),
+                                          prepare: prepareMode).guideTarget(.mode)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 TodoFilterButton(filter: $filter).guideTarget(.filter)
@@ -198,6 +229,31 @@ struct CalendarView: View {
             guard newVisibility != .detailOnly, isInspectorPresented else { return }
             setInspectorPresented(false)
         }
+    }
+
+    private func prepareMode(_ mode: String) {
+        let calendar = calendar
+        let cache: CalendarWindowCache
+        let first: LocalDay
+        let last: LocalDay
+        if mode == CalendarDisplayMode.week.rawValue {
+            guard let start = calendar.dateInterval(of: .weekOfYear, for: selectedDate)?.start else { return }
+            let week = LocalDay(start, timeZone: calendar.timeZone)
+            first = week.adding(days: -21)
+            last = week.adding(days: 27)
+            cache = weekCache
+        } else {
+            guard let start = CalendarMonthGrid.dates(containing: selectedDate, calendar: calendar).first else { return }
+            let top = LocalDay(start, timeZone: calendar.timeZone)
+            let rows = CalendarTimeline.initialLoadedWeekRange
+            first = top.adding(days: rows.lowerBound * 7)
+            last = top.adding(days: rows.upperBound * 7 + 6)
+            cache = windowCache
+        }
+        let key = CalendarWindowSnapshot.Key(revision: store.dateContentRevision, firstDay: first, lastDay: last,
+                                            timeZoneIdentifier: calendar.timeZone.identifier,
+                                            firstWeekday: calendar.firstWeekday, visibility: visibility)
+        cache.prepare(.init(key: key, items: store.items, tags: store.tags), priority: .userInitiated)
     }
 
     private func showDayDetails(_ day: LocalDay) {
@@ -230,7 +286,7 @@ struct CalendarView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .frame(minHeight: 54)
+        .frame(minHeight: Self.minimumToolbarHeight)
     }
 
     private var calendarDateButton: some View {
@@ -321,7 +377,7 @@ struct CalendarView: View {
                 Text(symbol)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
+                    .frame(maxWidth: .infinity, minHeight: Self.weekdayHeight, maxHeight: Self.weekdayHeight)
             }
         }
         .padding(.horizontal, 12)
@@ -412,13 +468,15 @@ struct CalendarView: View {
     }
 
     private func navigate(to date: Date) {
-        selection.selectedID = nil
+        if selection.selectedID != nil { selection.selectedID = nil }
         let destination = displayMode == CalendarDisplayMode.week.rawValue
             ? (calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? date) : date
         if displayMode == CalendarDisplayMode.week.rawValue {
             requestedWeekFirstDay = LocalDay(destination, timeZone: calendar.timeZone)
+            weekNavigation = CalendarNavigationRequest(date: destination)
+        } else {
+            monthNavigation = CalendarNavigationRequest(date: destination)
         }
-        navigationRequest = CalendarNavigationRequest(date: destination)
     }
 
     private func moveMonth(by value: Int) {
@@ -427,12 +485,59 @@ struct CalendarView: View {
             let first = requestedWeekFirstDay ?? visibleWeekFirstDay ?? LocalDay(weekStart, timeZone: calendar.timeZone)
             let destination = first.adding(days: value * 7)
             requestedWeekFirstDay = destination
-            navigationRequest = CalendarNavigationRequest(date: destination.date(timeZone: calendar.timeZone))
+            weekNavigation = CalendarNavigationRequest(date: destination.date(timeZone: calendar.timeZone))
             selection.selectedID = nil
             return
         }
-        guard let target = calendar.date(byAdding: .month, value: value, to: currentMonth) else { return }
+        // The displayed grid may still be between months from the previous tap.
+        let base = titlePreview.destination ?? currentMonth
+        guard let target = calendar.date(byAdding: .month, value: value, to: monthStart(for: base)) else { return }
         navigate(to: target)
+    }
+}
+
+/// Both pages own their complete layout (including the month's weekday
+/// strip). Changing mode should not resize either scroll view.
+private struct CalendarGridHost<Content: View>: NSViewRepresentable {
+    let mode: CalendarDisplayMode
+    let preloadAlternate: Bool
+    let content: (CalendarDisplayMode) -> Content
+
+    func makeNSView(context: Context) -> Container { Container() }
+
+    func updateNSView(_ container: Container, context: Context) {
+        func install(_ value: CalendarDisplayMode) {
+            let root = AnyView(content(value).environment(\.self, context.environment))
+            if let page = container.pages[value] {
+                page.rootView = root
+                return
+            }
+            let page = NSHostingView(rootView: root)
+            page.sizingOptions = []
+            page.isHidden = value != mode
+            page.frame = container.bounds
+            container.pages[value] = page
+            container.addSubview(page)
+            if page.isHidden { page.layoutSubtreeIfNeeded() }
+        }
+        let other: CalendarDisplayMode = mode == .week ? .month : .week
+        if CalendarNativeMonthExperiment.isEnabled {
+            // The experimental native viewport owns a separate window monitor.
+            container.pages.removeValue(forKey: other)?.removeFromSuperview()
+        }
+        install(mode)
+        if preloadAlternate && container.pages[other] == nil { install(other) }
+        if let page = container.pages[other], !page.isHidden { page.isHidden = true }
+        if let page = container.pages[mode], page.isHidden { page.isHidden = false }
+    }
+
+    final class Container: NSView {
+        var pages = [CalendarDisplayMode: NSHostingView<AnyView>]()
+
+        override func layout() {
+            super.layout()
+            for page in pages.values where page.frame != bounds { page.frame = bounds }
+        }
     }
 }
 
@@ -475,7 +580,7 @@ private struct CalendarTimeline: View {
     // Keep enough runway for gestures before the idle rebase without
     // constructing years of unnecessary virtual rows.
     private static let virtualWeekRange = -104...104
-    private static let initialLoadedWeekRange = -centerIndex...(weekCount - centerIndex - 1)
+    static let initialLoadedWeekRange = -centerIndex...(weekCount - centerIndex - 1)
 
     let calendar: Calendar
     let visibility: TodoFilterContext
@@ -583,7 +688,7 @@ private struct CalendarTimeline: View {
                     dateInteraction.hitRegions = regions.keys.sorted().flatMap { regions[$0] ?? [] }
                 }
                 .overlay {
-                    CalendarDateInput(interaction: dateInteraction, store: store,
+                    CalendarDateInput(interaction: dateInteraction, store: store, visibility: visibility,
                         select: { onSelectDate($0.date()) }, showMore: showMore,
                         create: createTodo, change: changeTodo, edit: editTodo)
                 }
@@ -602,6 +707,10 @@ private struct CalendarTimeline: View {
                         settled: finishScrolling
                     )
                 }
+                // Animate the rows only. Moving the scroll view itself changes
+                // the header inset and leaves distant jumps between rows.
+                .offset(y: navigationOffset)
+                .opacity(navigationOpacity)
             }
             .scrollClipDisabled()
             .scrollDisabled(dateInteraction.drag != nil || dateInteraction.suppressed)
@@ -613,8 +722,6 @@ private struct CalendarTimeline: View {
                 range: Self.virtualWeekRange, visibleCount: Self.visibleWeekCount
             )), for: .initialOffset)
             .scrollIndicators(.hidden)
-            .offset(y: navigationOffset)
-            .opacity(navigationOpacity)
             .onScrollGeometryChange(for: CalendarViewportGeometry.self) { scrollGeometry in
                 let currentRowHeight = max(
                     1,
@@ -627,13 +734,24 @@ private struct CalendarTimeline: View {
                     topInset: scrollGeometry.contentInsets.top
                 )
             } action: { _, viewport in
+                // SwiftUI can report the start of the virtual document while the
+                // native clip already has a header inset. That transient position
+                // is 104 weeks before the intended month, not a scroll.
+                if !scrollState.hasEstablishedInitialPosition,
+                   let scroll = scrollState.input?.enclosingScrollView,
+                   abs(scroll.contentInsets.top - viewport.topInset) > 0.5 { return }
                 // ScrollGeometry includes the bar in its offset; ScrollPosition
                 // and scroll targets already use content coordinates. Restore
                 // the stable week when the system resolves a new top inset.
                 if scrollState.scrollTopInset != viewport.topInset {
                     scrollState.scrollTopInset = viewport.topInset
                     scrollState.lastViewportHeight = viewport.rowHeight
-                    preserveViewport(at: clampedTopRow(Int(scrollState.latestWeekOffset.rounded())))
+                    let row = clampedTopRow(Int(scrollState.latestWeekOffset.rounded()))
+                    if abs(viewport.rowPosition - CGFloat(row)) * viewport.rowHeight <= 0.5 {
+                        geometryChanged(to: CGFloat(row))
+                    } else {
+                        preserveViewport(at: row)
+                    }
                     return
                 }
                 viewportGeometryChanged(viewport)
@@ -655,9 +773,9 @@ private struct CalendarTimeline: View {
             .onChange(of: timelineAnchorWeek) { _, _ in prepareSnapshot() }
             .onChange(of: store.dateContentRevision) { _, _ in prepareSnapshot() }
             .onChange(of: visibility) { _, _ in
-                if NSEvent.pressedMouseButtons & 1 != 0 { dateInteraction.cancel() }
-                else { dateInteraction.release() }
-                dateInteraction.hitRegions = []
+                // Unchanged rows don't send a new preference after filtering.
+                // Their hit regions remain valid until the layout replaces them.
+                dateInteraction.release()
                 prepareSnapshot()
             }
         }
@@ -761,6 +879,7 @@ private struct CalendarTimeline: View {
             scrollState.lastMovementDirection = movementDirection
         }
         scrollState.latestWeekOffset = rowPosition
+        guard scrollState.input?.isHiddenOrHasHiddenAncestor != true else { return }
         session.topWeek = LocalDay(
             week(at: clampedTopRow(Int(rowPosition.rounded()))),
             timeZone: calendar.timeZone
@@ -772,6 +891,7 @@ private struct CalendarTimeline: View {
     }
 
     private func reportVisibleMonth(at rowPosition: CGFloat) {
+        guard scrollState.input?.isHiddenOrHasHiddenAncestor != true else { return }
         let centerDayOffset = Int(((rowPosition + 3) * 7).rounded())
         guard let centerDate = calendar.date(
             byAdding: .day,
@@ -870,7 +990,7 @@ private struct CalendarTimeline: View {
             timelineAnchorWeek = visibleWeek
             loadedWeekRange = Self.initialLoadedWeekRange
             renderedWeeks = Self.initialRows
-            scroll(to: 0)
+            recenter()
             scrollState.latestWeekOffset = 0
             scrollState.lastMovementDirection = nil
         }
@@ -894,6 +1014,10 @@ private struct CalendarTimeline: View {
         let maximumTopRow = Self.virtualWeekRange.upperBound - Self.visibleWeekCount + 1
         let animate = !reduceMotion && store.settings.animates(.calendarScroll)
 
+        if distance == 0, abs(scrollState.latestWeekOffset - CGFloat(targetIndex)) < 0.001 {
+            session.topWeek = LocalDay(targetWeek, timeZone: calendar.timeZone)
+            return
+        }
         if (Self.virtualWeekRange.lowerBound...maximumTopRow).contains(targetIndex), distance <= 10 {
             let navigationRange = CalendarScrollPolicy.cacheWindowCovering(
                 currentTop: currentIndex,
@@ -907,11 +1031,12 @@ private struct CalendarTimeline: View {
             withTransaction(transaction) {
                 loadedWeekRange = navigationRange
             }
-            Task { @MainActor in
-                await Task.yield()
-                withAnimation(animate ? .easeOut(duration: 0.32) : nil) {
-                    scroll(to: targetIndex)
-                }
+            // Arrows, Today and trackpad gestures share the same cancellable
+            // animation. A new input takes over the actual current position.
+            if let input = scrollState.input, input.enclosingScrollView != nil {
+                input.scroll(to: targetIndex)
+            } else {
+                scroll(to: targetIndex)
             }
             return
         }
@@ -928,7 +1053,7 @@ private struct CalendarTimeline: View {
             session.topWeek = LocalDay(targetWeek, timeZone: calendar.timeZone)
             loadedWeekRange = Self.initialLoadedWeekRange
             renderedWeeks = Self.initialRows
-            scroll(to: 0)
+            recenter()
             scrollState.latestWeekOffset = 0
             scrollState.lastMovementDirection = nil
             navigationOffset = animate ? direction * 18 : 0
@@ -942,6 +1067,16 @@ private struct CalendarTimeline: View {
                 navigationOffset = 0
                 navigationOpacity = 1
             }
+        }
+    }
+
+    private func recenter() {
+        // The anchor week changes, but the native document keeps the same
+        // dimensions. Discard any fractional offset from an interrupted snap.
+        if let input = scrollState.input, input.enclosingScrollView != nil {
+            input.scroll(to: 0, recentering: true)
+        } else {
+            scroll(to: 0)
         }
     }
 
@@ -1138,6 +1273,10 @@ final class CalendarMonthScrollInput: NSView {
     var isMoving: Bool { gesture != nil || momentum != nil || snapping }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidHide() {
+        super.viewDidHide()
+        cancel()
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stop()
@@ -1252,16 +1391,32 @@ final class CalendarMonthScrollInput: NSView {
         momentum = nil
         let current = row(in: scroll, config)
         let targetRow = config.targets.snapRow(for: release, afterMomentum: projected ?? current)
-        snapTargetRow = targetRow
-        titlePreview?.destination = config.targets.viewportMonth(at: CGFloat(targetRow))
+        self.scroll(to: targetRow, velocity: velocity)
+    }
+
+    fileprivate func scroll(to targetRow: Int, velocity: CGFloat = 0, recentering: Bool = false) {
+        guard let config, let scroll = enclosingScrollView else { return }
         let from = scroll.contentView.bounds.origin
-        let target = CGPoint(x: from.x, y: CGFloat(targetRow - config.targets.virtualWeekRange.lowerBound)
-                             * config.rowHeight - scroll.contentInsets.top)
+        // The six rows rarely divide into whole pixels. Align only the
+        // resting position so text stays as sharp as on initial layout.
+        let scale = scroll.window?.backingScaleFactor ?? 1
+        let y = CGFloat(targetRow - config.targets.virtualWeekRange.lowerBound) * config.rowHeight
+            - scroll.contentInsets.top
+        let target = CGPoint(x: from.x, y: (y * scale).rounded() / scale)
         let apply: (CGPoint) -> Void = { [weak scroll] point in
             guard let scroll else { return }
             scroll.contentView.scroll(to: point)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        // During a rebase the old date mapping is still installed. The
+        // caller publishes the new month, so don't preview the old one.
+        if recentering {
+            apply(target)
+            return
+        }
+        let current = row(in: scroll, config)
+        snapTargetRow = targetRow
+        titlePreview?.destination = config.targets.viewportMonth(at: CGFloat(targetRow))
         let complete = { [weak self] in
             guard let self else { return }
             self.snapTargetRow = nil

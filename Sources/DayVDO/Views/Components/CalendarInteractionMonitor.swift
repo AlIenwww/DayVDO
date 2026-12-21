@@ -4,6 +4,8 @@ import SwiftUI
 /// The viewport owns the mouse press even as its schedule moves to another day.
 struct CalendarInteractionMonitor: NSViewRepresentable {
     var active: Bool
+    var focusChanged: (Bool) -> Void
+    var deactivate: () -> Void
     var cancel: () -> Void
     var release: () -> Void
     var trackDrag: (CGPoint, CGPoint) -> Void
@@ -12,6 +14,7 @@ struct CalendarInteractionMonitor: NSViewRepresentable {
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
     func updateNSView(_ view: MonitorView, context: Context) {
         view.active = active; view.cancel = cancel; view.release = release
+        view.focusChanged = focusChanged; view.deactivate = deactivate
         view.trackDrag = trackDrag; view.finishDrag = finishDrag
     }
     static func dismantleNSView(_ view: MonitorView, coordinator: ()) { view.stop() }
@@ -20,6 +23,8 @@ struct CalendarInteractionMonitor: NSViewRepresentable {
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         var active = false
+        var focusChanged: (Bool) -> Void = { _ in }
+        var deactivate: () -> Void = {}
         var cancel: () -> Void = {}
         var release: () -> Void = {}
         var trackDrag: (CGPoint, CGPoint) -> Void = { _, _ in }
@@ -29,12 +34,19 @@ struct CalendarInteractionMonitor: NSViewRepresentable {
         private var eventMonitor: Any?
         private var observer: NSObjectProtocol?
         private var activationObserver: NSObjectProtocol?
+        override func viewDidHide() {
+            super.viewDidHide()
+            press = nil
+            dragging = false
+            // AppKit can hide a cached page during a SwiftUI view update.
+            DispatchQueue.main.async { [weak self] in self?.deactivate() }
+        }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
             guard let window else { return }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
-                guard let self else { return event }
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+                guard let self, !self.isHiddenOrHasHiddenAncestor else { return event }
                 if event.window !== self.window {
                     if event.type == .leftMouseUp, self.press != nil {
                         self.press = nil; self.dragging = false
@@ -47,8 +59,10 @@ struct CalendarInteractionMonitor: NSViewRepresentable {
                 }
                 let point = self.convert(event.locationInWindow, from: nil)
                 switch event.type {
-                case .leftMouseDown:
-                    self.press = self.visibleRect.contains(point) ? point : nil
+                case .leftMouseDown, .rightMouseDown:
+                    let inside = self.visibleRect.contains(point)
+                    self.focusChanged(inside)
+                    self.press = event.type == .leftMouseDown && inside ? point : nil
                     self.dragging = false
                 case .leftMouseDragged:
                     if let start = self.press, self.dragging || hypot(point.x - start.x, point.y - start.y) >= 4 {

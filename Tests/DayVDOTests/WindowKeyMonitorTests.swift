@@ -43,6 +43,10 @@ final class WindowKeyMonitorTests: XCTestCase {
         view.enabled = true
         sendKey()
         XCTAssertEqual(view.received, 2)
+        view.isHidden = true
+        sendKey()
+        XCTAssertEqual(view.received, 2)
+        view.isHidden = false
         view.removeFromSuperview()
         sendKey()
         XCTAssertEqual(view.received, 2)

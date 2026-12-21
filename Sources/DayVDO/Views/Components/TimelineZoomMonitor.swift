@@ -42,6 +42,12 @@ struct TimelineZoomMonitor: NSViewRepresentable {
             self.config = config
         }
 
+        override func viewDidHide() {
+            super.viewDidHide()
+            // A cached week stays attached and never receives the pinch end.
+            reset()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stopMonitoring()

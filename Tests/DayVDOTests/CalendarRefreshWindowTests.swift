@@ -214,14 +214,6 @@ final class CalendarRefreshWindowTests: XCTestCase {
     private func checkRefresh(mode: CalendarDisplayMode, dropOffset: Int? = nil,
                               toggleCompletion: Bool = false, multipleDays: Bool = false) async throws {
         _ = NSApplication.shared
-        let defaults = UserDefaults.standard
-        let previousMode = defaults.object(forKey: "calendarDisplayMode")
-        defaults.set(mode.rawValue, forKey: "calendarDisplayMode")
-        defer {
-            if let previousMode { defaults.set(previousMode, forKey: "calendarDisplayMode") }
-            else { defaults.removeObject(forKey: "calendarDisplayMode") }
-        }
-
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DayVDO-CalendarRefresh-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = TodoStore(fileURL: directory.appendingPathComponent("todos.json"))
@@ -256,11 +248,9 @@ final class CalendarRefreshWindowTests: XCTestCase {
             currentMonth: .constant(monday.date()), weekPosition: CalendarWeekViewportPosition(scrollMinute: 480),
             isInspectorPresented: .constant(false),
             windowCache: monthCache, weekCache: weekCache,
-            weekPresentationCache: CalendarWeekPresentationCache(), timelineSession: session)
-            .environmentObject(store)
-            .onPreferenceChange(CalendarDateHitRegions.self) { values in
-                probe.record(values)
-            })
+            weekPresentationCache: CalendarWeekPresentationCache(), timelineSession: session,
+            practiceDisplayMode: .constant(mode.rawValue))
+            .environmentObject(store))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -273,6 +263,13 @@ final class CalendarRefreshWindowTests: XCTestCase {
         }
         // Lay out the real calendar without bringing a test window to the front.
         try await settle(hosting)
+        // Each grid has its own SwiftUI root. Observe every region update
+        // received by the visible mouse responder, including empty frames.
+        let active = try XCTUnwrap(findInput(in: hosting, matching: edited.id))
+        let updates = try XCTUnwrap(active.regionSource?.changed ?? active.interaction?.hitRegionsChanged)
+        probe.record([monday: active.regions])
+        let subscription = updates.sink { probe.record([monday: $0]) }
+        defer { subscription.cancel() }
         XCTAssertTrue(probe.current.contains(unchanged.id))
         XCTAssertTrue(probe.current.contains(edited.id))
         probe.samples.removeAll()
@@ -379,6 +376,7 @@ final class CalendarRefreshWindowTests: XCTestCase {
     }
 
     private func findInput(in view: NSView, matching id: UUID) -> CalendarDateInput.InputView? {
+        guard !view.isHidden else { return nil }
         if let input = view as? CalendarDateInput.InputView,
            input.regions.contains(where: { if case let .item(itemID, _, _) = $0.target { return itemID == id }; return false }) {
             return input

@@ -77,10 +77,10 @@ struct CalendarWeekView: View {
             }, settledAtDay: { destination in
                 rangeSettled()
                 firstVisibleDay = destination
-                selection.selectedID = nil
+                if selection.selectedID != nil { selection.selectedID = nil }
             }) { pageWeek in
                 CalendarWeekPage(calendar: calendar, visibility: visibility,
-                    selectedDate: $selectedDate, viewport: position,
+                    selectedDate: $selectedDate, viewport: position, scrollingDay: $scrollingDay,
                     windowCache: windowCache, presentationCache: presentationCache,
                     createTodo: createTodo, changeTodo: changeTodo, editTodo: editTodo, showMore: showMore,
                     week: pageWeek,
@@ -106,6 +106,7 @@ struct CalendarWeekView: View {
         }
         .onChange(of: calendar.firstWeekday) { _, _ in firstVisibleDay = week }
         .onChange(of: calendar.timeZone.identifier) { _, _ in firstVisibleDay = week }
+        .onChange(of: visibility) { _, _ in dateInteraction.release() }
         .onDisappear { dateInteraction.release() }
     }
 }
@@ -131,6 +132,7 @@ private struct CalendarWeekPage: View {
     let visibility: TodoFilterContext
     @Binding var selectedDate: Date
     @Bindable var viewport: CalendarWeekViewportPosition
+    let scrollingDay: Binding<LocalDay?>
     @ObservedObject var windowCache: CalendarWindowCache
     let presentationCache: CalendarWeekPresentationCache
     var createTodo: (LocalDay, LocalDay) -> Void
@@ -211,12 +213,8 @@ private struct CalendarWeekPage: View {
             CalendarWeekTimeline(week: week, visibility: visibility, hourHeight: $viewport.hourHeight,
                 scrollMinute: $viewport.scrollMinute, presentationCache: presentationCache,
                 zoom: viewport.zoom,
-                isActive: isActive, gutter: 0, synchronizesScrolling: true, editTodo: editTodo)
-        }
-        .onChange(of: visibility) { _, _ in
-            if NSEvent.pressedMouseButtons & 1 != 0 { interaction.cancel() }
-            else { interaction.release() }
-            interaction.hitRegions = []
+                isActive: isActive, gutter: 0, synchronizesScrolling: true,
+                todoSelection: selection, scrollingDay: scrollingDay, editTodo: editTodo)
         }
     }
 }
@@ -286,7 +284,7 @@ private struct CalendarWeekTodoViewport: View {
                 regionSource.regions = updated
             }
             .overlay {
-                CalendarDateInput(interaction: interaction, store: store,
+                CalendarDateInput(interaction: interaction, store: store, visibility: visibility,
                     regionSource: regionSource,
                     select: { selectedDate = $0.date() }, showMore: showMore,
                     create: createTodo, change: changeTodo, edit: editTodo)

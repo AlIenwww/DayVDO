@@ -54,6 +54,7 @@ struct CalendarDateInput: NSViewRepresentable {
     @EnvironmentObject private var selection: CalendarTodoSelection
     @ObservedObject var interaction: CalendarDateInteraction
     let store: TodoStore
+    let visibility: TodoFilterContext
     var regionSource: CalendarDateHitRegionSource? = nil
     var select: (LocalDay) -> Void
     var showMore: (LocalDay) -> Void
@@ -65,6 +66,7 @@ struct CalendarDateInput: NSViewRepresentable {
     func updateNSView(_ view: InputView, context: Context) {
         view.selection = selection; view.store = store
         view.interaction = interaction
+        view.visibility = visibility
         view.regionSource = regionSource
         view.resolveItem = { store.item(withID: $0) }
         view.select = select; view.showMore = showMore; view.create = create
@@ -175,6 +177,11 @@ struct CalendarDateInput: NSViewRepresentable {
             var clickCount: Int
             var statusFrame: CGRect?
         }
+        var visibility: TodoFilterContext? {
+            didSet {
+                if visibility != oldValue { discardPress() }
+            }
+        }
         private var press: Press?
         private var dragging = false
         private var keyMonitor: Any?
@@ -214,7 +221,20 @@ struct CalendarDateInput: NSViewRepresentable {
         override var acceptsFirstResponder: Bool { true }
         @objc func copy(_ sender: Any?) { if let store { selection?.copy(store) } }
         @objc func paste(_ sender: Any?) { if let store { selection?.paste(store) } }
-        override func deleteBackward(_ sender: Any?) { if let store { selection?.requestDelete(store) } }
+        override func deleteBackward(_ sender: Any?) {
+            guard !isHiddenOrHasHiddenAncestor, let store, let selection,
+                  let id = selection.selectedID, interaction?.drag == nil else { return }
+            // A cached card can still own keyboard focus after scrolling.
+            // Match the selected day as well as the ID for multi-day tasks.
+            guard regions.contains(where: { region in
+                guard case .item(id, _, _) = region.target else { return false }
+                return day(at: CGPoint(x: region.frame.midX, y: region.frame.midY)) == selection.day
+            }) else {
+                selection.selectedID = nil
+                return
+            }
+            selection.requestDelete(store)
+        }
         override func keyDown(with event: NSEvent) {
             if event.modifierFlags.contains(.command) {
                 if event.charactersIgnoringModifiers == "c" { copy(nil); return }
@@ -311,6 +331,8 @@ struct CalendarDateInput: NSViewRepresentable {
                 selection?.selectedID = item.id
                 selection?.day = day
                 select(day)
+            } else if selection?.selectedID != nil {
+                selection?.selectedID = nil
             }
         }
         func pointerDragged(to point: CGPoint) {
@@ -357,6 +379,27 @@ struct CalendarDateInput: NSViewRepresentable {
             interaction?.release()
             viewport?.endDrag()
         }
+        // A cached page can lose the mouse-up while still attached. Never
+        // commit an old press after a mode or filter change.
+        private func discardPress() {
+            guard press != nil else { return }
+            press = nil
+            dragging = false
+            if let viewport = weekViewport, viewport.dragOwner === self {
+                viewport.endDrag(settles: false)
+            }
+        }
+
+        override func viewDidHide() {
+            super.viewDidHide()
+            guard press != nil else { return }
+            discardPress()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.press == nil else { return }
+                self.interaction?.release()
+            }
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()

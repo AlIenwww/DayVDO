@@ -60,6 +60,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
         private var layingOut = false
         private var publication: Task<Void, Never>?
         private var hasRenderedContent = false
+        private var preload: Task<Void, Never>?
         init(_ parent: CalendarWeekDateViewport) {
             self.parent = parent; anchor = parent.week; displayedFirstDay = parent.firstDay
             appliedFirstDay = parent.firstDay
@@ -168,9 +169,22 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             let rect = view.scroll.contentView.bounds
             // Include the entire covered strip and prebuild neighboring weeks.
             // These are ordinary hosted views, so a covered column is not culled.
-            let first = Int(floor((rect.minX + parent.leadingInset) / width))
-            let last = Int(floor((rect.maxX - 0.01) / width))
-            let range = max(0, first - 1)...min(radius * 2, last + 1)
+            // The clip view may still have zero width during its first
+            // layout. Keep the anchor week valid until it acquires bounds.
+            let first = min(radius * 2, max(0, Int(floor((rect.minX + parent.leadingInset) / width))))
+            let last = max(first, Int(floor((rect.maxX - 0.01) / width)))
+            // Present the visible dates first. Any scroll before preloading
+            // finishes still builds the full range synchronously.
+            let initial = hosts.isEmpty && preload == nil
+            let padding = initial ? 0 : 1
+            let range = max(0, first - padding)...min(radius * 2, last + padding)
+            if initial {
+                preload = Task { @MainActor [weak self] in
+                    await Task.yield()
+                    guard let self, !Task.isCancelled, self.view?.window != nil else { return }
+                    self.scrolled()
+                }
+            }
             let column = Int(((rect.minX + parent.leadingInset) / columnWidth).rounded())
             let active = activeRange(column: column)
             for index in range where hosts[index] == nil {
@@ -199,7 +213,8 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
             publication?.cancel()
             // Bounds notifications can arrive during representable layout.
             publication = Task { @MainActor [weak self] in
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, let view = self.view, view.window != nil,
+                      !view.isHiddenOrHasHiddenAncestor else { return }
                 let active = self.activeRange(column: self.radius * 7 + self.anchor.distance(to: day))
                 for (index, host) in self.hosts where host.activity.isActive != active.contains(index) {
                     host.activity.isActive = active.contains(index)
@@ -207,7 +222,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
                 self.parent.visibleDayChanged(day)
                 // A tracking update can already be queued when a flick starts.
                 // Keep the preview until the settled range has been published.
-                if self.view?.scroll.motion != .snapping { self.titlePreview?.destination = nil }
+                if view.scroll.motion != .snapping { self.titlePreview?.destination = nil }
                 if settled { self.parent.settledAtDay(day) }
             }
         }
@@ -229,6 +244,7 @@ struct CalendarWeekDateViewport<Content: View>: NSViewRepresentable {
         }
         func stop() {
             view?.endDrag(settles: false)
+            preload?.cancel()
             publication?.cancel(); view?.scroll.stop()
             view?.resized = nil; view?.scroll.scrolled = nil; view?.scroll.settled = nil
             view?.scroll.snapTargetChanged = nil
@@ -347,6 +363,11 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
     private let animator = CalendarNativeScrollAnimator()
     private var row: CGFloat { (contentView.bounds.minX + leadingInset) / columnWidth }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        resetGesture()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow(); stop()
         guard window != nil else { return }
@@ -372,7 +393,8 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
         if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) { _ = route(event) }
     }
     @discardableResult func route(_ event: NSEvent, pressedMouseButtons: Int = NSEvent.pressedMouseButtons) -> Bool {
-        guard event.window === window, bounds.contains(convert(event.locationInWindow, from: nil)),
+        guard !isHiddenOrHasHiddenAncestor, event.window === window,
+              bounds.contains(convert(event.locationInWindow, from: nil)),
               !event.modifierFlags.contains(.control), pressedMouseButtons == 0 else { return false }
         let directBegin = event.phase.contains(.began) || event.phase.contains(.mayBegin)
         if directBegin {
@@ -482,8 +504,12 @@ final class CalendarWeekHorizontalScrollView: NSScrollView {
         }
     }
 
-    func scroll(to target: NSPoint, animated: Bool, timing: CalendarSnapTiming? = nil,
+    func scroll(to destination: NSPoint, animated: Bool, timing: CalendarSnapTiming? = nil,
                 completion: @escaping () -> Void) {
+        // One day can be a fractional number of pixels wide. Keep the
+        // final column boundary crisp without quantizing gesture updates.
+        let scale = window?.backingScaleFactor ?? 1
+        let target = NSPoint(x: (destination.x * scale).rounded() / scale, y: destination.y)
         let apply: (NSPoint) -> Void = { [weak self] point in
             guard let self else { return }
             self.contentView.scroll(to: point)

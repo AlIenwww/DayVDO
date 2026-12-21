@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import ScreenCaptureKit
 import SwiftUI
 import XCTest
 @testable import DayVDO
@@ -162,9 +163,14 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         try await settle(host)
         XCTAssertEqual(pager.contentView.bounds.minX, initialX + 100, accuracy: 1,
                        "Rebasing retains the day within the week")
-        window.setContentSize(NSSize(width: 840, height: 500))
+        // A seven-column grid with fractional day widths must still stop on a pixel.
+        let width: CGFloat = 841
+        window.setContentSize(NSSize(width: width, height: 500))
         try await settle(host)
-        XCTAssertEqual(pager.contentView.bounds.minX, 52 * 840 + 120, accuracy: 1)
+        let x = pager.contentView.bounds.minX
+        XCTAssertEqual(x, 52 * width + width / 7, accuracy: 1)
+        let pixels = x * window.backingScaleFactor
+        XCTAssertEqual(pixels, pixels.rounded(), accuracy: 0.001)
     }
 
     func testMonthTrackpadReleaseMovesThroughIntermediateRowsAndCanBeInterrupted() async throws {
@@ -792,6 +798,342 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         XCTAssertEqual(pager.contentView.bounds.minX, 53 * 700 + 100, accuracy: 1)
     }
 
+    @available(macOS 26.0, *)
+    func testCalendarModeButtonFeedback() async throws {
+        _ = NSApplication.shared
+        let probe = CalendarModeProbe()
+        let day = LocalDay(year: 2026, month: 10, day: 12)
+        probe.selected = day.date()
+        probe.month = day.date()
+        let items = (0..<140).map { index in
+            let date = day.adding(days: index % 42 - 14)
+            return TodoItem(title: "Task \(index)", startDate: date.date(), dueDate: date.adding(days: 2).date())
+        }
+        let store = TodoStore(practiceSnapshot: .init(items: items, projects: [], tags: [], settings: .init()))
+        let host = NSHostingView(rootView: CalendarModeHarness(probe: probe).environmentObject(store))
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 20, y: 20, width: 940, height: 720),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.presentForTesting()
+        defer {
+            probe.monthCache.cancel()
+            probe.weekCache.cancel()
+            window.contentView = nil
+            window.close()
+        }
+        try await settle(host)
+        func control(_ node: NSView) -> NSSegmentedControl? {
+            if let picker = node as? NSSegmentedControl, picker.segmentCount == 2,
+               picker.label(forSegment: 0) == L10n.string("周") { return picker }
+            return node.subviews.lazy.compactMap(control).first
+        }
+        let picker = try XCTUnwrap(control(host.superview ?? host))
+        XCTAssertEqual(picker.trackingMode, .selectOne)
+        XCTAssertEqual(picker.label(forSegment: 1), L10n.string("月"))
+
+        // Send events only to the test app. Direct mouseDown calls bypass
+        // the segmented control's native tracking gesture recognizer.
+        func mouse(_ type: NSEvent.EventType, at fraction: CGFloat) throws {
+            let point = NSPoint(x: fraction * picker.bounds.width, y: picker.bounds.midY)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: picker.convert(point, to: nil),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+            NSApp.postEvent(event, atStart: true)
+            let posted = try XCTUnwrap(NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true))
+            NSApp.sendEvent(posted)
+            window.displayIfNeeded()
+        }
+        // The lifted glass grows while tracking. Sample its displayed
+        // position, since selectedSegment only changes on release.
+        func highlightX() -> CGFloat? {
+            func highlight(in layer: CALayer) -> CALayer? {
+                for child in layer.sublayers ?? [] {
+                    let width = (child.presentation() ?? child).frame.width / picker.bounds.width
+                    if (0.25...0.78).contains(width) { return child }
+                    if let found = highlight(in: child) { return found }
+                }
+                return nil
+            }
+            // AppKit can briefly replace the lifted layer on mouse-up.
+            guard let root = picker.layer, let highlight = highlight(in: root) else { return nil }
+            return (highlight.presentation() ?? highlight).frame.midX
+        }
+        func drag(from: CGFloat, to: CGFloat, returning: Bool = false) async throws {
+            let previous = probe.mode
+            try mouse(.leftMouseDown, at: from)
+            var positions: [CGFloat] = []
+            for step in 1...6 {
+                let fraction = from + CGFloat(step) * (to - from) / 6
+                try mouse(.leftMouseDragged, at: fraction)
+                try await Task.sleep(for: .milliseconds(24))
+                if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    positions.append(try XCTUnwrap(highlightX()))
+                }
+                XCTAssertEqual(probe.mode, previous)
+            }
+            if let first = positions.first, let last = positions.last {
+                let distance = (to - from) * picker.bounds.width
+                XCTAssertGreaterThan((last - first) / distance, 0.5, "Glass did not follow drag: \(positions)")
+                XCTAssertGreaterThan(Set(positions).count, 3)
+                let steps = zip(positions, positions.dropFirst()).map { abs($1 - $0) }
+                XCTAssertLessThan(steps.max() ?? 0, abs(distance) / 2, "Glass jumped: \(positions)")
+            }
+            if returning {
+                try mouse(.leftMouseDragged, at: from)
+                try await Task.sleep(for: .milliseconds(40))
+                try mouse(.leftMouseUp, at: from)
+            } else {
+                try mouse(.leftMouseUp, at: to)
+            }
+            XCTAssertEqual(probe.mode, previous, "Grid construction must not block the button action")
+        }
+        func press(_ x: CGFloat) async throws {
+            try mouse(.leftMouseDown, at: x)
+            try await Task.sleep(for: .milliseconds(24))
+            try mouse(.leftMouseUp, at: x)
+        }
+        let original = try XCTUnwrap(monthInput(host))
+        let expectedTop = try XCTUnwrap(probe.session.topWeek)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            try await press(0.25)
+            XCTAssertEqual(picker.selectedSegment, 0)
+            try await Task.sleep(for: .milliseconds(15))
+            try await press(0.75)
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertTrue(probe.switchTimes.isEmpty)
+            XCTAssertEqual(picker.selectedSegment, 1)
+            XCTAssertTrue(monthInput(host) === original)
+        }
+        try await drag(from: 0.75, to: 0.25, returning: true)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(probe.switchTimes.isEmpty)
+        XCTAssertEqual(picker.selectedSegment, 1)
+        XCTAssertTrue(monthInput(host) === original)
+
+        var firstWeek: CalendarWeekHorizontalScrollView?
+        for (i, index) in [0, 1, 0, 1].enumerated() {
+            let week = index == 0
+            let previous = probe.mode
+            let x = week ? 0.25 : 0.75
+            if i >= 2 {
+                try await drag(from: 1 - x, to: x)
+            } else {
+                try await press(x)
+            }
+            let started = CACurrentMediaTime()
+            XCTAssertEqual(picker.selectedSegment, index)
+            XCTAssertEqual(probe.mode, previous)
+            if i < 2, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                // Include the page swap and the settling frames. Sampling only
+                // before the mode binding changes misses the actual hitch.
+                var positions = [CGFloat]()
+                var longestGap = 0.0
+                var lastSample = started
+                while CACurrentMediaTime() - started < 0.48 {
+                    try await Task.sleep(for: .milliseconds(7))
+                    let now = CACurrentMediaTime()
+                    guard let position = highlightX() else { continue }
+                    positions.append(position)
+                    longestGap = max(longestGap, now - lastSample)
+                    lastSample = now
+                }
+                let travel = picker.bounds.width / 2
+                let steps = zip(positions, positions.dropFirst()).map { abs($1 - $0) }
+                XCTAssertGreaterThan(Set(positions).count, 7, "Missing native slide: \(positions)")
+                XCTAssertLessThan(steps.max() ?? 0, travel / 4, "Grid layout interrupted the slide: \(positions)")
+                XCTAssertEqual(try XCTUnwrap(positions.last), x * picker.bounds.width, accuracy: 2)
+                if ProcessInfo.processInfo.environment["DAYVDO_RUN_RENDER_BENCHMARK"] == "1" {
+                    print("MODE_SLIDE week=\(week) maxStep=\(steps.max() ?? 0) maxGapMs=\(longestGap * 1000)")
+                }
+            }
+            try await settle(host)
+            XCTAssertEqual(probe.switchTimes.count, i + 1)
+            XCTAssertLessThan(try XCTUnwrap(probe.switchTimes.last) - started, 0.23,
+                              "The grid must start switching during the native slide")
+            XCTAssertEqual(probe.mode, week ? CalendarDisplayMode.week.rawValue : CalendarDisplayMode.month.rawValue)
+            XCTAssertEqual(findRouter(host) != nil, week)
+            XCTAssertEqual(monthInput(host) != nil, !week)
+            if week {
+                let pager = try XCTUnwrap(findRouter(host))
+                if let firstWeek { XCTAssertTrue(pager === firstWeek) }
+                firstWeek = pager
+                XCTAssertTrue(original.isHiddenOrHasHiddenAncestor)
+                XCTAssertFalse(original.route(wheel(dx: 0, dy: -70, phase: 1, in: window), pressedMouseButtons: 0))
+            } else {
+                XCTAssertTrue(monthInput(host) === original)
+                let hiddenWeek = try XCTUnwrap(firstWeek)
+                XCTAssertTrue(hiddenWeek.isHiddenOrHasHiddenAncestor)
+                XCTAssertFalse(hiddenWeek.route(wheel(dx: -70, dy: 0, phase: 1, in: window), pressedMouseButtons: 0))
+                XCTAssertEqual(probe.session.topWeek, expectedTop)
+            }
+            let cache = week ? probe.weekCache : probe.monthCache
+            XCTAssertFalse(try XCTUnwrap(cache.snapshot).items(on: day).isEmpty)
+            XCTAssertEqual(try XCTUnwrap(control(host.superview ?? host)).selectedSegment, index)
+        }
+
+        probe.showCompleted = false
+        probe.selected = day.adding(days: 7).date()
+        store.settings.disabledAnimations.insert(.calendarScroll)
+        try await settle(host)
+        try await press(0.25)
+        let released = CACurrentMediaTime()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(probe.mode, CalendarDisplayMode.week.rawValue)
+        XCTAssertLessThan(try XCTUnwrap(probe.switchTimes.last) - released, 0.08,
+                          "Disabled animations need no slide delay")
+        try await settle(host)
+        let viewport = try XCTUnwrap(findRouter(host)?.superview as? CalendarWeekNativeViewport)
+        let calendar = AppCalendar.make(locale: L10n.locale, startsOnMonday: store.settings.startWeekOnMonday)
+        let start = try XCTUnwrap(calendar.dateInterval(of: .weekOfYear, for: probe.selected)?.start)
+        XCTAssertEqual(viewport.day(at: CGPoint(x: 65, y: 90)), LocalDay(start))
+        XCTAssertEqual(probe.weekCache.snapshot?.key.visibility.showCompleted, false)
+    }
+
+    // A standalone CalendarView has no split-view toolbar above its page
+    // header. Exercise the same title bar and sidebar layout as the app.
+    private func withCalendarWorkspace(
+        _ check: @MainActor (NSWindow, NSView, UserDefaults) async throws -> Void
+    ) async throws {
+        _ = NSApplication.shared
+        let day = LocalDay(year: 2026, month: 12, day: 1)
+        let red = TaskTag(name: "Red", color: .init(red: 1, green: 0, blue: 0))
+        let items = (-15..<6).flatMap { delta in
+            (0..<5).map { i in
+                var task = TodoItem(title: "Toolbar \(i)", dueDate: day.adding(days: delta).date())
+                task.tagID = red.id
+                return task
+            }
+        }
+        let store = TodoStore(practiceSnapshot: .init(items: items, projects: [], tags: [red], settings: .init()))
+        store.settings.startWeekOnMonday = true
+        let browsing = WorkspaceBrowsingState(isPractice: true)
+        browsing.calendarCurrentMonth = day.date()
+        browsing.calendarSelectedDate = day.date()
+        let suite = "DayVDO.WorkspaceToolbar.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let navigation = AppNavigation(store: store)
+        let host = NSHostingView(rootView: ContentView(initialDestination: .calendar, browsingState: browsing)
+            .environmentObject(store).environmentObject(navigation)
+            .background { IconOnlyWindowToolbar() }
+            .defaultAppStorage(defaults))
+        let window = CalendarMaterialTestWindow(contentRect: NSRect(x: 0, y: 0, width: 1145, height: 740),
+            styleMask: [.titled, .resizable, .closable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.presentForTesting()
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        try await check(window, host, defaults)
+    }
+
+    @available(macOS 26.0, *)
+    func testWorkspaceToolbarIsInsideTheMonthScrollEdge() async throws {
+        try await withCalendarWorkspace { window, host, defaults in
+            @MainActor func checkCoverage() async throws {
+                try await settle(host)
+                let scroll = try XCTUnwrap(monthInput(host)?.enclosingScrollView)
+                let frame = scroll.convert(scroll.bounds, to: nil)
+                let top = host.convert(host.bounds, to: nil).maxY
+                let toolbarHeight = top - window.contentLayoutRect.maxY
+                XCTAssertGreaterThan(toolbarHeight, 0)
+                XCTAssertEqual(frame.maxY, top, accuracy: 0.5, "The scroll material must reach the window toolbar")
+                XCTAssertGreaterThan(scroll.contentInsets.top, toolbarHeight)
+            }
+            try await checkCoverage()
+            defaults.set(CalendarDisplayMode.week.rawValue, forKey: "calendarDisplayMode")
+            try await settle(host)
+            XCTAssertNotNil(findRouter(host))
+            defaults.set(CalendarDisplayMode.month.rawValue, forKey: "calendarDisplayMode")
+            try await checkCoverage()
+            window.setContentSize(NSSize(width: 980, height: 655))
+            try await checkCoverage()
+        }
+    }
+
+    @available(macOS 26.0, *)
+    func testMonthScrollEdgeBlendsTasksBehindBothHeaderRows() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["DAYVDO_RUN_RENDER_BENCHMARK"] == "1")
+        try XCTSkipIf(DayVDOTestWindow.visibleTests || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+        try await withCalendarWorkspace { window, host, defaults in
+            // cacheDisplay omits the composited scroll edge. Capture only this
+            // process's test window, below the desktop with one rounded corner
+            // intersecting a display so the compositor still renders the window.
+            let edge = try XCTUnwrap(NSScreen.screens.max { $0.frame.maxX < $1.frame.maxX }).frame
+            window.setFrameOrigin(NSPoint(x: edge.maxX - 1, y: edge.maxY - 1))
+            try XCTSkipUnless(!window.isKeyWindow && window.ignoresMouseEvents &&
+                window.level.rawValue < Int(CGWindowLevelForKey(.desktopWindow)) &&
+                NSScreen.screens.allSatisfy {
+                    let overlap = $0.frame.intersection(window.frame)
+                    return overlap.width <= 1 && overlap.height <= 1
+                })
+            window.alphaValue = 1
+            try await settle(host)
+            let own = try await SCShareableContent.currentProcess.windows
+            let target = try XCTUnwrap(own.first { $0.windowID == CGWindowID(window.windowNumber) })
+            let filter = SCContentFilter(desktopIndependentWindow: target)
+            let config = SCStreamConfiguration()
+            config.ignoreShadowsSingleWindow = true
+            config.showsCursor = false
+            let scale: CGFloat = 2
+            config.width = Int(target.frame.width * scale)
+            config.height = Int(target.frame.height * scale)
+
+            let top = window.frame.height - window.contentLayoutRect.maxY
+            // Sample the third column, between the toolbar title and the
+            // week/month control. At rest it contains the overflow count.
+            func sample(_ image: CGImage, frame: CGRect, y: CGFloat, height: CGFloat,
+                        expectTint: Bool, toolbar: Bool = false) throws {
+                let rect = CGRect(x: frame.minX + frame.width * 0.29, y: y, width: 85, height: height)
+                    .applying(CGAffineTransform(scaleX: scale, y: scale))
+                let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(image.cropping(to: rect)))
+                var strongestRed: CGFloat = 0
+                var low: CGFloat = 1, high: CGFloat = 0
+                for row in 0..<pixels.pixelsHigh {
+                    for col in 0..<pixels.pixelsWide {
+                        let color = try XCTUnwrap(pixels.colorAt(x: col, y: row)?.usingColorSpace(.sRGB))
+                        strongestRed = max(strongestRed, color.redComponent - color.greenComponent)
+                        low = min(low, color.greenComponent)
+                        high = max(high, color.greenComponent)
+                    }
+                }
+                if expectTint { XCTAssertGreaterThan(strongestRed, 0.01, "Opaque header hid the marker") }
+                XCTAssertLessThan(strongestRed, 0.4, "Unblurred red stripe visible through the header")
+                if toolbar { XCTAssertLessThan(high - low, 0.14, "Sharp dates or tasks visible through toolbar") }
+            }
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                if appearance == .aqua {
+                    // Re-enter the cached month after interrupting its scroll.
+                    defaults.set(CalendarDisplayMode.week.rawValue, forKey: "calendarDisplayMode")
+                    try await settle(host)
+                    defaults.set(CalendarDisplayMode.month.rawValue, forKey: "calendarDisplayMode")
+                }
+                window.appearance = NSAppearance(named: appearance)
+                try await settle(host)
+                let input = try XCTUnwrap(monthInput(host))
+                let scroll = try XCTUnwrap(input.enclosingScrollView)
+                let frame = scroll.convert(scroll.bounds, to: nil)
+                let rest = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                try sample(rest, frame: frame, y: 3, height: top - 6, expectTint: false, toolbar: true)
+                try sample(rest, frame: frame, y: top, height: 28, expectTint: true)
+
+                // Scroll one red row under the system toolbar and another
+                // under the weekday labels. Both should show only a blurred tint.
+                XCTAssertTrue(input.route(wheel(dx: 0, dy: -45, phase: 2, in: window), pressedMouseButtons: 0))
+                try await Task.sleep(for: .milliseconds(200))
+                let drag = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                try sample(drag, frame: frame, y: 3, height: top - 6, expectTint: true, toolbar: true)
+                try sample(drag, frame: frame, y: top + 54, height: 29, expectTint: true)
+            }
+        }
+    }
+
     func testCalendarTitleTransition() async throws {
         _ = NSApplication.shared
         defer { L10n.configure(language: .system) }
@@ -901,7 +1243,272 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
     }
 
     private func monthInput(_ view: NSView) -> CalendarMonthScrollInput? {
-        (view as? CalendarMonthScrollInput) ?? view.subviews.lazy.compactMap(monthInput).first
+        if view.isHidden { return nil }
+        return (view as? CalendarMonthScrollInput) ?? view.subviews.lazy.compactMap(monthInput).first
+    }
+
+    private func calendarWindow(_ probe: CalendarModeProbe, store: TodoStore,
+                                height: CGFloat = 720) -> (NSView, DayVDOTestWindow) {
+        let host = NSHostingView(rootView: CalendarModeHarness(probe: probe).environmentObject(store))
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: height),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.presentForTesting()
+        return (host, window)
+    }
+
+    private func closeCalendar(_ window: NSWindow, probe: CalendarModeProbe) {
+        probe.monthCache.cancel()
+        probe.weekCache.cancel()
+        window.contentView = nil
+        window.close()
+    }
+
+    private func pressDateButton(_ index: Int, in host: NSView) async throws {
+        func control(_ node: NSView) -> NSSegmentedControl? {
+            if let value = node as? NSSegmentedControl, value.segmentCount == 3,
+               value.label(forSegment: 0) == L10n.string("今天") { return value }
+            return node.subviews.lazy.compactMap(control).first
+        }
+        let cell = try XCTUnwrap(control(host)?.cell)
+        let buttons = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+        guard buttons.count == 3 else { return XCTFail("Missing calendar navigation buttons") }
+        _ = buttons[index].accessibilityPerformPress()
+        try await Task.sleep(for: .milliseconds(55))
+    }
+
+    func testMonthFilterAndSwitchKeepVisibleTasksClickable() async throws {
+        _ = NSApplication.shared
+        let probe = CalendarModeProbe()
+        let day = LocalDay(year: 2026, month: 10, day: 12)
+        probe.month = day.date()
+        probe.selected = day.date()
+        let item = TodoItem(title: "Filter candidate", dueDate: day.date())
+        let store = TodoStore(practiceSnapshot: .init(items: [item], projects: [], tags: [], settings: .init()))
+        store.settings.startWeekOnMonday = true
+        let (host, window) = calendarWindow(probe, store: store)
+        defer { closeCalendar(window, probe: probe) }
+        try await settle(host)
+        let input = try XCTUnwrap(inputs(host).first { !$0.isHiddenOrHasHiddenAncestor })
+        let card = try XCTUnwrap(input.regions.first)
+        let center = CGPoint(x: card.frame.midX, y: card.frame.midY)
+        for show in [false, true] {
+            probe.showCompleted = show
+            try await settle(host)
+            XCTAssertEqual(input.regions, [card])
+            input.pointerDown(at: center, clickCount: 1)
+            input.pointerUp(at: center)
+            XCTAssertEqual(input.selection?.selectedID, item.id)
+            input.selection?.selectedID = nil
+        }
+        input.pointerDown(at: center, clickCount: 1)
+        input.pointerDragged(to: CGPoint(x: center.x + 130, y: center.y))
+        XCTAssertNotNil(input.interaction?.drag)
+        probe.mode = CalendarDisplayMode.week.rawValue
+        try await settle(host)
+        XCTAssertNil(input.interaction?.drag)
+        probe.mode = CalendarDisplayMode.month.rawValue
+        try await settle(host)
+        XCTAssertNil(input.interaction?.drag)
+        XCTAssertEqual(input.regions, [card])
+        XCTAssertEqual(store.item(withID: item.id), item)
+
+        // A filter change during a press cancels that press. If the task
+        // actually disappears, its old frame must stop receiving clicks too.
+        let check = CGPoint(x: card.statusFrame.midX, y: card.statusFrame.midY)
+        input.pointerDown(at: check, clickCount: 1)
+        probe.showCompleted = false
+        try await settle(host)
+        input.pointerUp(at: check)
+        XCTAssertEqual(store.item(withID: item.id), item)
+        XCTAssertTrue(store.toggle(item))
+        try await settle(host)
+        XCTAssertTrue(input.regions.isEmpty)
+        probe.showCompleted = true
+        try await settle(host)
+        XCTAssertEqual(input.regions, [card])
+
+        store.settings.confirmBeforeDeleting = false
+        input.pointerDown(at: center, clickCount: 1)
+        input.pointerUp(at: center)
+        XCTAssertEqual(input.selection?.selectedID, item.id)
+        let month = try XCTUnwrap(monthInput(host))
+        let now = ProcessInfo.processInfo.systemUptime
+        for (phase, dy, dt): (Int64, CGFloat, Double) in [(1, 0, 0), (2, -72, 0.02), (4, 0, 0.03)] {
+            _ = month.route(wheel(dx: 0, dy: dy, phase: phase, at: now + dt, in: window), pressedMouseButtons: 0)
+        }
+        try await settle(host)
+        XCTAssertEqual(LocalDay(probe.month).month, 11)
+        input.deleteBackward(nil)
+        XCTAssertNotNil(store.item(withID: item.id), "Delete after scrolling cannot target the previous month")
+    }
+
+    func testHiddenWeekReleasesZoomAndSelection() async throws {
+        _ = NSApplication.shared
+        let probe = CalendarModeProbe()
+        let day = LocalDay(year: 2026, month: 10, day: 12)
+        probe.selected = day.date()
+        probe.month = day.date()
+        probe.mode = CalendarDisplayMode.week.rawValue
+        probe.position.scrollMinute = 480
+        let task = TodoItem(title: "Task", dueDate: day.date())
+        let schedule = DaySchedule(startDay: day, startMinute: 540, durationMinutes: 60,
+                                   content: .independent(title: "Schedule", notes: ""))
+        let store = TodoStore(practiceSnapshot: .init(items: [task], projects: [], tags: [], settings: .init(), schedules: [schedule]))
+        store.settings.startWeekOnMonday = true
+        store.settings.confirmBeforeDeleting = false
+        let (host, window) = calendarWindow(probe, store: store)
+        defer { closeCalendar(window, probe: probe) }
+        func selectionCount(_ node: NSView) -> Int {
+            if let keys = node as? TimelineSelectionKeyMonitor.MonitorView { return keys.enabled ? 1 : 0 }
+            return node.subviews.reduce(0) { $0 + selectionCount($1) }
+        }
+        func click(_ point: CGPoint) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+                NSApp.sendEvent(event)
+            }
+        }
+        try await settle(host)
+        let pane = try XCTUnwrap(scrollViews(host).first {
+            !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 300 && ($0.documentView?.bounds.height ?? 0) > 2000 &&
+            $0.convert($0.bounds, to: host).contains(CGPoint(x: 110, y: host.bounds.height - 100))
+        })
+        let point = pane.convert(CGPoint(x: 60, y: 140), to: nil)
+        func pressDelete() async throws {
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)))
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try click(point)
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(selectionCount(host), 1)
+        try await pressDateButton(2, in: host)
+        try await settle(host)
+        XCTAssertEqual(selectionCount(host), 0)
+        try await pressDelete()
+        XCTAssertNotNil(store.schedule(withID: schedule.id), "Delete after paging cannot target the previous week")
+        try await pressDateButton(1, in: host)
+        try await settle(host)
+        try click(point)
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(selectionCount(host), 1)
+        func pinch(_ phase: NSEvent.Phase, _ delta: CGFloat) {
+            let event = WindowPinchEvent()
+            event.step = phase
+            event.amount = delta
+            event.eventWindow = window
+            event.location = point
+            NSApp.sendEvent(event)
+        }
+        pinch(.began, 0.2)
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertTrue(probe.position.zoom.isActive)
+        probe.mode = CalendarDisplayMode.month.rawValue
+        try await settle(host)
+        XCTAssertNil(findRouter(host))
+        XCTAssertFalse(probe.position.zoom.isActive)
+        probe.mode = CalendarDisplayMode.week.rawValue
+        try await settle(host)
+        XCTAssertFalse(probe.position.zoom.isActive)
+        XCTAssertEqual(selectionCount(host), 0)
+        try click(point)
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(selectionCount(host), 1)
+        let input = try XCTUnwrap(inputs(host).first { input in
+            !input.isHiddenOrHasHiddenAncestor && input.regions.contains {
+                if case let .item(id, _, _) = $0.target { return id == task.id }; return false
+            }
+        })
+        let region = try XCTUnwrap(input.regions.first)
+        try click(input.convert(CGPoint(x: region.frame.midX, y: region.frame.midY), to: nil))
+        try await Task.sleep(for: .milliseconds(130))
+        XCTAssertEqual(selectionCount(host), 0)
+        XCTAssertEqual(input.selection?.selectedID, task.id)
+        try await pressDelete()
+        XCTAssertNotNil(store.schedule(withID: schedule.id))
+        XCTAssertNil(store.item(withID: task.id))
+
+        // A visible arrangement must still respond to Delete.
+        try click(point)
+        try await Task.sleep(for: .milliseconds(160))
+        try await pressDelete()
+        XCTAssertNil(store.schedule(withID: schedule.id))
+        let initial = pane.contentView.bounds.minY
+        let router = try XCTUnwrap(findRouter(host))
+        for step in 0...6 {
+            let event = wheel(dx: 0, dy: step == 0 || step == 6 ? 0 : -20,
+                              phase: step == 0 ? 1 : (step == 6 ? 4 : 2), point: point, in: window)
+            XCTAssertFalse(router.route(event, pressedMouseButtons: 0))
+            pane.scrollWheel(with: event)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        try await settle(host)
+        XCTAssertGreaterThan(pane.contentView.bounds.minY, initial + 10)
+        XCTAssertEqual(probe.position.scrollMinute ?? -1, pane.contentView.bounds.minY * 60 / probe.position.hourHeight, accuracy: 1)
+    }
+
+    func testCalendarArrowsAcrossYearAndRapidReversal() async throws {
+        _ = NSApplication.shared
+        let probe = CalendarModeProbe()
+        let thursday = LocalDay(year: 2026, month: 12, day: 31)
+        probe.selected = thursday.date()
+        probe.month = thursday.date()
+        let store = TodoStore(practiceSnapshot: .init(items: [], projects: [], tags: [], settings: .init()))
+        store.settings.startWeekOnMonday = true
+        // This height gives each of the six rows a fractional pixel height.
+        let (host, window) = calendarWindow(probe, store: store, height: 740)
+        defer { closeCalendar(window, probe: probe) }
+        func assertMonth(_ year: Int, _ month: Int, line: UInt = #line) async throws {
+            try await settle(host)
+            let target = LocalDay(year: year, month: month, day: 1)
+            let calendar = AppCalendar.make(locale: L10n.locale, startsOnMonday: true)
+            let expected = try XCTUnwrap(CalendarMonthGrid.dates(containing: target.date(), calendar: calendar).first)
+            let scroll = try XCTUnwrap(monthInput(host)?.enclosingScrollView)
+            let rowHeight = (scroll.contentView.bounds.height - scroll.contentInsets.top) / 6
+            let position = scroll.contentView.bounds.minY + scroll.contentInsets.top
+            XCTAssertEqual(position, (position / rowHeight).rounded() * rowHeight, accuracy: 0.6, line: line)
+            let pixels = scroll.contentView.bounds.minY * window.backingScaleFactor
+            XCTAssertEqual(pixels, pixels.rounded(), accuracy: 0.001, line: line)
+            XCTAssertEqual(LocalDay(probe.month).month, month, line: line)
+            XCTAssertEqual(LocalDay(probe.month).year, year, line: line)
+            XCTAssertEqual(probe.session.topWeek, LocalDay(expected), line: line)
+        }
+        func assertWeek(_ weeks: Int, line: UInt = #line) async throws {
+            try await settle(host)
+            let viewport = try XCTUnwrap(findRouter(host)?.superview as? CalendarWeekNativeViewport)
+            let first = thursday.adding(days: weeks * 7 - 3)
+            XCTAssertEqual(viewport.day(at: CGPoint(x: 64, y: 90)), first, line: line)
+            XCTAssertEqual(LocalDay(probe.month).month, first.adding(days: 3).month, line: line)
+            XCTAssertEqual(LocalDay(probe.month).year, first.adding(days: 3).year, line: line)
+        }
+        try await assertMonth(2026, 12)
+        try await pressDateButton(2, in: host)
+        try await assertMonth(2027, 1)
+        try await pressDateButton(2, in: host)
+        try await pressDateButton(2, in: host)
+        try await pressDateButton(2, in: host)
+        try await assertMonth(2027, 4)
+        try await pressDateButton(1, in: host)
+        try await pressDateButton(2, in: host)
+        try await assertMonth(2027, 4)
+        probe.mode = CalendarDisplayMode.week.rawValue
+        try await assertWeek(0)
+        try await pressDateButton(2, in: host)
+        try await assertWeek(1)
+        try await pressDateButton(2, in: host)
+        try await pressDateButton(2, in: host)
+        try await pressDateButton(2, in: host)
+        try await assertWeek(4)
+        try await pressDateButton(1, in: host)
+        try await pressDateButton(2, in: host)
+        try await assertWeek(4)
+        probe.mode = CalendarDisplayMode.month.rawValue
+        try await assertMonth(2026, 12)
     }
 
     func testMonthResizeSwitchingViewsAndTodayCancelPendingSnaps() async throws {
@@ -945,7 +1552,15 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             }
             XCTAssertTrue(input.snapping)
         }
+        // The system scroll edge must span both the date and weekday bars,
+        // even after resizing or bringing back the cached month.
+        func checkMonthHeader() throws {
+            let scroll = try XCTUnwrap(monthInput(host)?.enclosingScrollView)
+            XCTAssertEqual(scroll.convert(scroll.bounds, to: host).minY, 0, accuracy: 0.5)
+            XCTAssertEqual(scroll.contentInsets.top, 54 + 32, accuracy: 0.5)
+        }
         try await settle(host)
+        try checkMonthHeader()
         let initial = probe.session.topWeek
         try flickMonth()
         try await settle(host)
@@ -953,6 +1568,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         XCTAssertNotEqual(landed, initial)
         window.setContentSize(NSSize(width: 1000, height: 810))
         try await settle(host)
+        try checkMonthHeader()
         XCTAssertEqual(probe.session.topWeek, landed)
         try flickMonth()
         try await Task.sleep(for: .milliseconds(50))
@@ -965,6 +1581,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             LocalDay(try XCTUnwrap(calendar.dateInterval(of: .weekOfYear, for: date)?.start))
         }
         XCTAssertNil(monthInput(host))
+        XCTAssertEqual(viewport.convert(viewport.bounds, to: host).minY, 54, accuracy: 0.5)
         XCTAssertEqual(viewport.day(at: firstColumn), try firstDay(of: probe.selected))
         let time = ProcessInfo.processInfo.systemUptime
         for (phase, dx, dt) in [(1, 0, 0.0), (2, -110, 0.06), (4, 0, 0.07)] {
@@ -980,6 +1597,7 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
         probe.mode = CalendarDisplayMode.month.rawValue
         try await settle(host)
         XCTAssertNil(findRouter(host))
+        try checkMonthHeader()
         let expected = try XCTUnwrap(CalendarMonthGrid.dates(containing: .now, calendar: calendar).first)
         XCTAssertEqual(probe.session.topWeek, LocalDay(expected))
         try flickMonth()
@@ -1135,7 +1753,8 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
     }
 
     private func findRouter(_ view: NSView) -> CalendarWeekHorizontalScrollView? {
-        (view as? CalendarWeekHorizontalScrollView) ?? view.subviews.lazy.compactMap(findRouter).first
+        if view.isHidden { return nil }
+        return (view as? CalendarWeekHorizontalScrollView) ?? view.subviews.lazy.compactMap(findRouter).first
     }
     private func scrollViews(_ view: NSView) -> [NSScrollView] {
         ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
@@ -1146,6 +1765,10 @@ final class CalendarWeekScrollWindowTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
     }
+}
+
+private final class CalendarMaterialTestWindow: DayVDOTestWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
 /// Observe every applied step, including refreshes between test samples.
@@ -1182,7 +1805,11 @@ private final class SnapTrace: NSObject {
 
 @MainActor
 private final class CalendarModeProbe: ObservableObject {
-    @Published var mode = CalendarDisplayMode.month.rawValue
+    var switchTimes: [CFTimeInterval] = []
+    @Published var mode = CalendarDisplayMode.month.rawValue {
+        didSet { switchTimes.append(CACurrentMediaTime()) }
+    }
+    @Published var showCompleted = true
     @Published var selected = LocalDay(.now).adding(days: -35).date()
     @Published var month = LocalDay(.now).adding(days: -35).date()
     let session = CalendarTimelineSession()
@@ -1195,7 +1822,7 @@ private final class CalendarModeProbe: ObservableObject {
 private struct CalendarModeHarness: View {
     @ObservedObject var probe: CalendarModeProbe
     var body: some View {
-        CalendarView(editingItem: .constant(nil), filter: .constant(.init()), visibility: .init(showCompleted: true),
+        CalendarView(editingItem: .constant(nil), filter: .constant(.init()), visibility: .init(showCompleted: probe.showCompleted),
             columnVisibility: .constant(.all), selectedDate: $probe.selected, currentMonth: $probe.month,
             weekPosition: probe.position, isInspectorPresented: .constant(false), windowCache: probe.monthCache,
             weekCache: probe.weekCache, weekPresentationCache: probe.presentation, timelineSession: probe.session,

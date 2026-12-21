@@ -12,6 +12,8 @@ struct CalendarWeekTimeline: View {
     @Binding var scrollMinute: CGFloat?
     @ObservedObject var presentationCache: CalendarWeekPresentationCache
     let isActive: Bool
+    let todoSelection: CalendarTodoSelection?
+    private let scrollingDay: Binding<LocalDay?>
     var editTodo: (TodoItem) -> Void
     @State private var hasRestoredScroll = false
     @State private var now = Date.now
@@ -49,6 +51,7 @@ struct CalendarWeekTimeline: View {
          presentationCache: CalendarWeekPresentationCache,
          zoom: CalendarWeekZoom? = nil, isActive: Bool = true,
          gutter: CGFloat = 54, synchronizesScrolling: Bool = false,
+         todoSelection: CalendarTodoSelection? = nil, scrollingDay: Binding<LocalDay?> = .constant(nil),
          editTodo: @escaping (TodoItem) -> Void) {
         self.week = week
         self.visibility = visibility
@@ -56,6 +59,8 @@ struct CalendarWeekTimeline: View {
         _scrollMinute = scrollMinute
         self.presentationCache = presentationCache
         self.isActive = isActive
+        self.todoSelection = todoSelection
+        self.scrollingDay = scrollingDay
         _zoom = State(initialValue: zoom ?? CalendarWeekZoom())
         self.gutter = gutter
         self.synchronizesScrolling = synchronizesScrolling
@@ -128,11 +133,7 @@ struct CalendarWeekTimeline: View {
                 if active, let scrollMinute {
                     position.scrollTo(y: scrollMinute * ppm)
                 } else if !active && drag == nil {
-                    selectedID = nil
-                    clearDrag()
-                    presentation = nil
-                    draft = nil
-                    pendingSchedule = nil
+                    deactivate()
                 }
             }
             .onChange(of: geometry.size) { _, value in
@@ -140,13 +141,19 @@ struct CalendarWeekTimeline: View {
                 size = value
             }
             .background(CalendarInteractionMonitor(active: drag != nil || suppressed || externalLocation != nil,
-                cancel: cancel, release: {
+                focusChanged: { inside in
+                    if inside {
+                        if todoSelection?.selectedID != nil { todoSelection?.selectedID = nil }
+                    } else if selectedID != nil {
+                        selectedID = nil
+                    }
+                }, deactivate: deactivate, cancel: cancel, release: {
                     suppressed = false
                     if drag != nil { clearDrag() }
                 }, trackDrag: trackDrag, finishDrag: finishDrag))
             .background(CalendarWeekDragAnchor(view: dragAnchor))
             .background(ScheduleClickMonitor(acceptsClick: { point in
-                isActive && column(at: point) != nil
+                isActive && column(at: point) != nil && targetDay(at: point) != nil
             }) { location, count in
                 handleClick(at: location, count: count)
             })
@@ -190,7 +197,8 @@ struct CalendarWeekTimeline: View {
         .background(TimelineSelectionKeyMonitor(
             enabled: isActive && selectedID != nil && presentation == nil && draft == nil && drag == nil && !suppressed,
             delete: {
-                guard let id = selectedID, store.canModify else { return }
+                guard let id = selectedID, store.canModify, todoSelection?.selectedID == nil else { return }
+                guard scheduleIsOnScreen(id) else { selectedID = nil; return }
                 if store.deleteSchedule(id) { selectedID = nil }
             },
             clear: { selectedID = nil }
@@ -201,9 +209,12 @@ struct CalendarWeekTimeline: View {
                 NotificationCenter.default.post(name: .scheduleEditorSubmit, object: id)
             }
         }
-        .onChange(of: week) { _, _ in
-            clearDrag(); suppressed = false; presentation = nil; draft = nil; pendingSchedule = nil
+        // Adjacent weeks stay active to synchronize vertical scrolling. Only
+        // the selected timeline needs to observe the horizontal position.
+        .onChange(of: selectedID == nil ? nil : scrollingDay.wrappedValue) { _, _ in
+            if let id = selectedID, drag == nil, !scheduleIsOnScreen(id) { selectedID = nil }
         }
+        .onChange(of: week) { _, _ in deactivate() }
         .onChange(of: visibility) { _, _ in
             if NSEvent.pressedMouseButtons & 1 != 0 { cancel() }
             else { clearDrag(); suppressed = false }
@@ -635,6 +646,19 @@ struct CalendarWeekTimeline: View {
             horizontalPosition: horizontalPosition(at: location, column: targetColumn))
     }
 
+    private func scheduleIsOnScreen(_ id: UUID) -> Bool {
+        guard let schedule = timelinePresentation.schedulesByID[id] else { return false }
+        for column in 0..<7 {
+            let day = week.adding(days: column)
+            guard let interval = schedule.interval(on: day),
+                  12 + CGFloat(interval.upperBound) * ppm > offset,
+                  12 + CGFloat(interval.lowerBound) * ppm < offset + size.height else { continue }
+            let x = gutter + (CGFloat(column) + 0.5) * (size.width - gutter) / 7
+            if targetDay(at: CGPoint(x: x, y: size.height / 2)) == day { return true }
+        }
+        return false
+    }
+
     private func clearHiddenSelection() {
         func isVisible(_ id: UUID) -> Bool {
             guard let schedule = store.schedule(withID: id) else { return false }
@@ -643,6 +667,15 @@ struct CalendarWeekTimeline: View {
         }
         if let id = selectedID, !isVisible(id) { selectedID = nil }
         if let request = presentation, !isVisible(request.scheduleID) { presentation = nil }
+    }
+
+    private func deactivate() {
+        selectedID = nil
+        if drag != nil || externalLocation != nil { clearDrag() }
+        suppressed = false
+        presentation = nil
+        draft = nil
+        pendingSchedule = nil
     }
 
     private func cancel() { suppressed = true; clearDrag() }
