@@ -5,6 +5,57 @@ import XCTest
 
 @MainActor
 final class CalendarRefreshWindowTests: XCTestCase {
+    func testMonthFillsThirdLaneBeforeShowingOverflow() async throws {
+        _ = NSApplication.shared
+        let week = LocalDay(year: 2026, month: 10, day: 19)
+        let second = week.adding(days: 1)
+        let third = week.adding(days: 2)
+        let items = ["Methodology", "Essay Draft", "Reading", "Review"].enumerated().map { index, title in
+            TodoItem(title: title, startDate: week.date(), dueDate: (index == 3 ? second : third).date())
+        }
+        let store = TodoStore(practiceSnapshot: .init(items: items, projects: [], tags: [], settings: .init()))
+        let probe = CalendarRefreshProbe()
+        let host = NSHostingView(rootView: CalendarDateWeekRow(
+            interaction: CalendarDateInteraction(), week: week, selected: week, month: week.month, items: [],
+            select: { _ in }, showMore: { _ in }, edit: { _ in })
+            .environmentObject(store).environmentObject(CalendarTodoSelection())
+            .coordinateSpace(name: "calendarDateViewport")
+            .onPreferenceChange(CalendarDateHitRegions.self) { probe.record($0) })
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 108),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        try await settle(host)
+        if let path = ProcessInfo.processInfo.environment["DAYVDO_OVERFLOW_SNAPSHOT"] {
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+
+        func cards(in column: Int) -> [CGRect] {
+            probe.regions.compactMap { region in
+                guard case .item = region.target, Int(region.frame.midX / 120) == column else { return nil }
+                return region.frame
+            }
+        }
+        for (column, day) in [week, second, third].enumerated() {
+            let frames = cards(in: column)
+            XCTAssertEqual(frames.map(\.minY).sorted(), [31, 51, 71])
+            let more = probe.regions.filter { $0.target == .more(day) }
+            XCTAssertEqual(more.count, day == third ? 0 : 1)
+            if let footer = more.first {
+                XCTAssertTrue(frames.allSatisfy { $0.maxY <= footer.frame.minY })
+            }
+        }
+        window.setContentSize(NSSize(width: 840, height: 104))
+        try await settle(host)
+        XCTAssertEqual(cards(in: 0).count, 2)
+        window.setContentSize(NSSize(width: 840, height: 105))
+        try await settle(host)
+        XCTAssertEqual(cards(in: 0).count, 3)
+    }
+
     func testMonthOverflowShowsContinuationOnTheNextFreeDay() async throws {
         _ = NSApplication.shared
         let week = LocalDay(year: 2026, month: 12, day: 7)

@@ -87,6 +87,7 @@ final class CalendarDateInteraction: ObservableObject {
 
 struct CalendarDateWeekRow: View {
     static let dateHeaderHeight: CGFloat = 31
+    private static let moreButtonHeight: CGFloat = 19
 
     @EnvironmentObject private var selection: CalendarTodoSelection
     @EnvironmentObject private var store: TodoStore
@@ -131,7 +132,9 @@ struct CalendarDateWeekRow: View {
     var body: some View {
         GeometryReader { geometry in
             let header: CGFloat = showsDates ? Self.dateHeaderHeight : 4
-            let capacity = maxLanes ?? max(1, Int((geometry.size.height - header - 19) / CalendarTodoBar.laneHeight))
+            // The last card needs its own height, without the gap to another lane.
+            let remaining = geometry.size.height - header - Self.moreButtonHeight - CalendarTodoBar.height
+            let capacity = maxLanes ?? (1 + Int(max(0, remaining) / CalendarTodoBar.laneHeight))
             let days = (0..<7).map(week.adding(days:))
             let weekRange = week...days[6]
             let drag = interaction.drag
@@ -193,7 +196,8 @@ struct CalendarDateWeekRow: View {
                 } + (0..<7).compactMap { column in
                     guard hiddenCounts[column] > 0 else { return nil }
                     return CalendarDateHitRegion(frame: CGRect(x: CGFloat(column) * columnWidth,
-                        y: geometry.size.height - 19, width: columnWidth, height: 19), target: .more(days[column]))
+                        y: geometry.size.height - Self.moreButtonHeight, width: columnWidth,
+                        height: Self.moreButtonHeight), target: .more(days[column]))
                 })
             }
         }
