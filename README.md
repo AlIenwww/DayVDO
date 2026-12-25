@@ -49,7 +49,11 @@ python3 Scripts/build_app.py --configuration release --output-dir dist/local-rel
 
 ### 本地数据
 
-常规运行时，待办、项目、标签、安排及其设置保存在本机的 `~/Library/Application Support/DayVDO/todos.json`。最近 5 份自动快照保存在同目录的 `Backups/Automatic/` 中。升级前的备份仍可从 `Backups/` 恢复。
+从 1.1.0 起，正式版和 Xcode 直接运行的版本共用 `~/Library/Application Support/DayVDO/Data/todos.json`。最近 5 份自动备份保存在 `Data/Backups/Automatic/` 中。
+
+首次升级前请完全退出旧版。DayVDO 会校验并复制原有数据，保留原来的 `todos.json` 和 `Backups/`。以后在旧版中所做的修改不会同步到新版，旧版也看不到新版的修改。
+
+同时打开多个新版时，只有第一个实例可以编辑。如果其他程序改写了主文件，DayVDO 会保留磁盘上的文件，将当前编辑另存到 `Data/Conflicts/`，并切换到只读模式。重新打开 DayVDO 后，可在 **设置 → 数据** 中选取备份或冲突副本，核对后再恢复。
 
 要迁移到另一台 Mac，可以在 **设置 → 数据** 导出备份，再在另一台 Mac 上从该文件恢复。
 
@@ -101,7 +105,11 @@ Run `xcrun swift test` for background window tests. Tests that require system me
 
 ### Local data
 
-A regular run stores to-dos, projects, tags, time blocks, and their settings on your Mac in `~/Library/Application Support/DayVDO/todos.json`. The five most recent automatic snapshots are saved in `Backups/Automatic/`. Earlier versions’ snapshots can still be recovered from `Backups/`.
+Starting with 1.1.0, the regular app and builds run directly from Xcode share `~/Library/Application Support/DayVDO/Data/todos.json`. The five latest automatic backups are in `Data/Backups/Automatic/`.
+
+Quit the older app before upgrading. DayVDO validates and copies your data once, keeping the original `todos.json` and `Backups/` intact. Edits made in either version after migration stay separate.
+
+If you open multiple copies of the new app, only the first can edit data. If another program changes the main file, DayVDO keeps that file intact, saves your edits separately in `Data/Conflicts/`, and switches to read-only mode. Reopen DayVDO and select a backup or conflict copy under **Settings → Data** to review it before restoring.
 
 To move your data to another Mac, export a backup under **Settings → Data**, then restore it from the same section on your other Mac.
 

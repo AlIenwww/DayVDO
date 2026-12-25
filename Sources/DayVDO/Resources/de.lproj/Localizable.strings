@@ -62,6 +62,12 @@
 "无法保存更改：%@" = "Änderungen können nicht gespeichert werden: %@";
 "重试" = "Erneut versuchen";
 "处理…" = "Beheben…";
+"另一个 DayVDO 正在使用这些数据。此窗口只读，退出另一个 DayVDO 后请重新打开。" = "Eine andere Kopie von DayVDO verwendet diese Daten. Dieses Fenster ist schreibgeschützt. Beende die andere Kopie und öffne diese erneut.";
+"请先完全退出旧版 DayVDO，再重新打开此版本以迁移数据。" = "Beende die ältere Version von DayVDO vollständig und öffne diese Version erneut, um deine Daten zu übernehmen.";
+"数据由更高版本的 DayVDO 保存。请更新应用后再打开，原文件已保留。" = "Eine neuere Version von DayVDO hat diese Daten gesichert. Aktualisiere die App, um sie zu öffnen. Die Originaldatei ist unverändert.";
+"数据文件已在其他地方更改。请重新打开 DayVDO。" = "Die Datendatei wurde an anderer Stelle geändert. Öffne DayVDO erneut.";
+"磁盘数据已更改。本次编辑已另存到 Conflicts 文件夹，请重新打开 DayVDO 核对。" = "Die Daten auf dem Laufwerk haben sich geändert. Deine Änderungen liegen im Ordner „Conflicts“. Öffne DayVDO erneut, um sie zu prüfen.";
+"无法打开数据文件，应用保持只读。%@" = "DayVDO kann die Datendatei nicht öffnen und bleibt im schreibgeschützten Modus. %@";
 "打开数据文件夹" = "Datenordner öffnen";
 "%lld / %lld 已完成，%@" = "%lld von %lld erledigt, %@";
 "数据需要恢复；最近备份：%@。处理前应用保持只读。" = "Die Daten müssen wiederhergestellt werden; letztes Backup: %@. Bis dahin bleibt die App schreibgeschützt.";

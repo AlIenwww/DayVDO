@@ -279,10 +279,13 @@ final class DayPlanningTests: XCTestCase {
 
     @MainActor
     func testV2MigrationAndV4RoundTrip() async throws {
-        let (initial, url) = makeStore()
+        let url = storeURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        initial.upsert(TodoItem(title: "Legacy", dueDate: friday.date()))
-        _ = await initial.flushPersistence()
+        do {
+            let initial = TodoStore(fileURL: url)
+            initial.upsert(TodoItem(title: "Legacy", dueDate: friday.date()))
+            _ = await initial.flushPersistence()
+        }
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         object["version"] = 2; object.removeValue(forKey: "schedules")
         try JSONSerialization.data(withJSONObject: object).write(to: url)
@@ -371,13 +374,16 @@ final class DayPlanningTests: XCTestCase {
 
     @MainActor
     func testRecoveryRestoresSchedulesAndReadOnlyRejectsMutations() async throws {
-        let (store, url) = makeStore()
+        let url = storeURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let block = DaySchedule(startDay: friday, startMinute: 300, durationMinutes: 30,
                                 content: .independent(title: "Rest", notes: "Note"))
-        store.upsertSchedule(block); _ = await store.flushPersistence()
         var second = block; second.id = UUID()
-        store.upsertSchedule(second); _ = await store.flushPersistence()
+        do {
+            let store = TodoStore(fileURL: url)
+            store.upsertSchedule(block); _ = await store.flushPersistence()
+            store.upsertSchedule(second); _ = await store.flushPersistence()
+        }
         try Data("corrupt".utf8).write(to: url)
         let recovered = TodoStore(fileURL: url)
         XCTAssertFalse(recovered.canModify)
@@ -390,12 +396,15 @@ final class DayPlanningTests: XCTestCase {
 
     @MainActor
     func testDuplicateIdentifiersEnterRecoveryInsteadOfCrashing() async throws {
-        let (store, url) = makeStore()
+        let url = storeURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        store.upsert(TodoItem(title: "Task", dueDate: friday.date()))
-        store.upsertSchedule(DaySchedule(startDay: friday, startMinute: 60, durationMinutes: 30,
-                                        content: .independent(title: "Plan", notes: "")))
-        _ = await store.flushPersistence()
+        do {
+            let store = TodoStore(fileURL: url)
+            store.upsert(TodoItem(title: "Task", dueDate: friday.date()))
+            store.upsertSchedule(DaySchedule(startDay: friday, startMinute: 60, durationMinutes: 30,
+                                            content: .independent(title: "Plan", notes: "")))
+            _ = await store.flushPersistence()
+        }
         let original = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
         for key in ["items", "schedules"] {
             var invalid = original
@@ -404,6 +413,7 @@ final class DayPlanningTests: XCTestCase {
             let bytes = try JSONSerialization.data(withJSONObject: invalid)
             try bytes.write(to: url)
             let reopened = TodoStore(fileURL: url)
+            XCTAssertEqual(reopened.persistenceIssue, .recoveryRequired(hasBackup: false, backupDate: nil))
             XCTAssertFalse(reopened.canModify, "Duplicate \(key) must not be loaded")
             XCTAssertEqual(try Data(contentsOf: url), bytes)
         }
@@ -461,10 +471,13 @@ final class DayPlanningTests: XCTestCase {
         XCTAssertEqual(TodoStore(fileURL: url).schedules, [valid])
     }
 
+    private func storeURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("DayPlanningTests-\(UUID())/todos.json")
+    }
+
     @MainActor
     private func makeStore() -> (TodoStore, URL) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DayPlanningTests-\(UUID())")
-        let url = directory.appendingPathComponent("todos.json")
+        let url = storeURL()
         return (TodoStore(fileURL: url), url)
     }
 }

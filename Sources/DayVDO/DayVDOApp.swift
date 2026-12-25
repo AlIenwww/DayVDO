@@ -215,7 +215,13 @@ struct DayVDOApp: App {
         #endif
         // Finish loading arrangements and their task data before SwiftUI
         // creates the first window, so its first frame contains the saved plan.
-        return TodoStore(loadsAsynchronously: false)
+        return TodoStore(location: .standard) {
+            NSWorkspace.shared.runningApplications.contains { app in
+                guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !app.isTerminated,
+                      app.bundleIdentifier?.hasPrefix("com.wuyuchen.DayVDO.CompatibilityTest.") != true else { return false }
+                return app.bundleIdentifier == "com.wuyuchen.DayVDO" || app.executableURL?.lastPathComponent == "DayVDO"
+            }
+        }
     }
 
     var body: some Scene {

@@ -1,7 +1,8 @@
 import Foundation
 
 actor TodoPersistence {
-    private let fileURL: URL
+    private var file: TodoDataFile
+    private var fileURL: URL { file.location.fileURL }
     private let fileManager = FileManager.default
     private var latestGeneration: UInt64 = 0
     private let encoder: JSONEncoder = {
@@ -10,14 +11,20 @@ actor TodoPersistence {
         return encoder
     }()
 
-    init(fileURL: URL) {
-        self.fileURL = fileURL
+    init(file: TodoDataFile) {
+        self.file = file
+    }
+
+    init(fileURL: URL) throws {
+        file = try TodoDataFile(AppDataLocation(fileURL: fileURL))
     }
 
     static func load(from fileURL: URL) -> TodoLoadResult {
-        let manager = FileManager.default
-        if let data = try? Data(contentsOf: fileURL),
-           let snapshot = try? JSONDecoder().decode(TodoSnapshot.self, from: data) {
+        load(from: fileURL, data: try? Data(contentsOf: fileURL))
+    }
+
+    static func load(from fileURL: URL, data: Data?) -> TodoLoadResult {
+        if let data, let snapshot = try? JSONDecoder().decode(TodoSnapshot.self, from: data) {
             return TodoLoadResult(snapshot: snapshot)
         }
 
@@ -38,10 +45,7 @@ actor TodoPersistence {
                 failedPrimary: true
             )
         }
-        let priorData = manager.fileExists(atPath: fileURL.path)
-            || manager.fileExists(atPath: backupDirectory.path)
-            || manager.fileExists(atPath: fileURL.deletingLastPathComponent().appendingPathComponent("Corrupt").path)
-        return TodoLoadResult(failedPrimary: priorData)
+        return TodoLoadResult(failedPrimary: data != nil || TodoDataFile.hasRecoveryFiles(at: fileURL))
     }
 
     func save(_ snapshot: TodoSnapshot, generation: UInt64 = 0) throws {
@@ -49,31 +53,28 @@ actor TodoPersistence {
         // save must never overwrite a newer snapshot that reached the writer.
         guard generation >= latestGeneration else { return }
         latestGeneration = generation
-        let directory = fileURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let newData = try encoder.encode(snapshot)
-
-        if let oldData = try? Data(contentsOf: fileURL) {
-            guard oldData != newData else { return }
-            if (try? JSONDecoder().decode(TodoSnapshot.self, from: oldData)) != nil {
-                try createBackup(from: oldData, beforeSaving: snapshot.version)
+        do {
+            try file.checkUnchanged()
+            if let oldData = file.contents {
+                guard oldData != newData else { return }
+                guard (try? JSONDecoder().decode(TodoSnapshot.self, from: oldData)) != nil else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                try createBackup(from: oldData)
             }
+            try file.replace(with: newData)
+        } catch TodoFileError.changed {
+            // A conflict copy must survive automatic backup rotation.
+            try archive(newData, in: "Conflicts")
+            throw TodoFileError.conflictSaved
         }
-        try newData.write(to: fileURL, options: .atomic)
     }
 
     func replaceCorruptPrimary(with snapshot: TodoSnapshot) throws {
-        let directory = fileURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        if fileManager.fileExists(atPath: fileURL.path) {
-            let corruptDirectory = directory.appendingPathComponent("Corrupt", isDirectory: true)
-            try fileManager.createDirectory(at: corruptDirectory, withIntermediateDirectories: true)
-            let destination = corruptDirectory.appendingPathComponent(
-                "todos-corrupt-\(Self.timestamp()).json"
-            )
-            try fileManager.moveItem(at: fileURL, to: destination)
-        }
-        try encoder.encode(snapshot).write(to: fileURL, options: .atomic)
+        try file.checkUnchanged()
+        if let original = file.contents { try archive(original, in: "Corrupt") }
+        try file.replace(with: encoder.encode(snapshot))
     }
 
     nonisolated static func readManualBackup(from url: URL) throws -> TodoSnapshot {
@@ -81,16 +82,7 @@ actor TodoPersistence {
     }
 
     func exportBackup(_ snapshot: TodoSnapshot, to destination: URL) throws {
-        let dataDirectory = fileURL.deletingLastPathComponent().resolvingSymlinksInPath()
-        let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
-        let resolved = destination.resolvingSymlinksInPath()
-        let protectedDirectories = ["Backups", "Corrupt", "Onboarding"].map {
-            dataDirectory.appendingPathComponent($0, isDirectory: true)
-        }
-        guard resolved.path != fileURL.resolvingSymlinksInPath().path,
-              !protectedDirectories.contains(where: { parent.path == $0.path || parent.path.hasPrefix($0.path + "/") }) else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
+        try file.validateExport(to: destination)
         try encoder.encode(snapshot).write(to: destination, options: .atomic)
     }
 
@@ -101,64 +93,29 @@ actor TodoPersistence {
         guard generation >= latestGeneration else { throw CocoaError(.fileWriteUnknown) }
         latestGeneration = generation
         let replacement = try encoder.encode(snapshot)
-        let directory = fileURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        if let previous {
-            let backups = directory.appendingPathComponent("Backups", isDirectory: true)
-            try prepareBackupDirectory(backups)
-            let destination = backups.appendingPathComponent("todos-\(Self.timestamp()).json")
-            try encoder.encode(previous).write(to: destination, options: .atomic)
+        try file.checkUnchanged()
+        if let previous { try archive(encoder.encode(previous), in: "Backups") }
+        if preserveOriginalFile, let original = file.contents {
+            try archive(original, in: "Corrupt")
         }
-        if preserveOriginalFile, fileManager.fileExists(atPath: fileURL.path) {
-            let corrupt = directory.appendingPathComponent("Corrupt", isDirectory: true)
-            try prepareBackupDirectory(corrupt)
-            let destination = corrupt.appendingPathComponent("todos-corrupt-\(Self.timestamp()).json")
-            try fileManager.copyItem(at: fileURL, to: destination)
-        }
-        try replacement.write(to: fileURL, options: .atomic)
+        try file.replace(with: replacement)
     }
 
-    private func createBackup(from data: Data, beforeSaving version: Int) throws {
+    private func archive(_ data: Data, in folder: String) throws {
+        let directory = fileURL.deletingLastPathComponent().appendingPathComponent(folder)
+        try TodoDataFile.prepareDirectory(directory)
+        let name = folder == "Corrupt" ? "todos-corrupt" : "todos"
+        try data.write(to: directory.appendingPathComponent("\(name)-\(Self.timestamp()).json"), options: .atomic)
+    }
+
+    private func createBackup(from data: Data) throws {
         let root = fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        try TodoDataFile.prepareDirectory(root)
+        try archive(data, in: "Backups/Automatic")
         let directory = root.appendingPathComponent("Automatic", isDirectory: true)
-        for folder in [root, directory] {
-            try prepareBackupDirectory(folder)
-        }
-        let destination = directory.appendingPathComponent("todos-\(Self.timestamp()).json")
-        try data.write(to: destination, options: .atomic)
-
         let snapshots = Self.backupFiles(in: directory).sorted { $0.modified > $1.modified }
-        guard snapshots.count > 5 else { return }
-        var keep = Set(snapshots.prefix(5).map(\.url))
-        // 1.0.1 skips every v5 backup. Reserve one of the five slots for
-        // the most recent readable pre-upgrade copy while v5 is required.
-        if version > TodoSnapshot.continuousDateVersion,
-           let compatible = snapshots.first(where: { Self.isCompatibleBackup($0.url) }),
-           !keep.contains(compatible.url) {
-            keep.remove(snapshots[4].url)
-            keep.insert(compatible.url)
-        }
-        for backup in snapshots where !keep.contains(backup.url) {
+        for backup in snapshots.dropFirst(5) {
             try? fileManager.removeItem(at: backup.url)
-        }
-    }
-
-    private static func isCompatibleBackup(_ url: URL) -> Bool {
-        struct Header: Decodable { let version: Int? }
-        let decoder = JSONDecoder()
-        guard let data = try? Data(contentsOf: url),
-              let header = try? decoder.decode(Header.self, from: data),
-              (header.version ?? 1) <= TodoSnapshot.continuousDateVersion,
-              let snapshot = try? decoder.decode(TodoSnapshot.self, from: data) else { return false }
-        return !snapshot.items.contains(where: \.requiresMultiDateFormat)
-    }
-
-    private func prepareBackupDirectory(_ directory: URL) throws {
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard values.isDirectory == true, values.isSymbolicLink != true else {
-            throw CocoaError(.fileWriteInvalidFileName)
         }
     }
 

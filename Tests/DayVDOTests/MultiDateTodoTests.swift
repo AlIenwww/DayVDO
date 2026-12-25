@@ -174,16 +174,18 @@ final class MultiDateTodoTests: XCTestCase {
             XCTAssertEqual(restored.items.first?.status, .inProgress)
         }
         try JSONEncoder().encode(snapshot).write(to: file)
-        let model = TodoStore(fileURL: file)
         var item = sample
         for day in [start, d(4), d(1)] { item.toggleWork(on: day) }
-        XCTAssertTrue(model.upsert(item))
-        let backup = directory.appendingPathComponent("export.json")
-        try await model.exportBackup(to: backup)
-        let imported = try TodoPersistence.readManualBackup(from: backup)
-        XCTAssertEqual(imported.version, 5)
-        XCTAssertTrue(model.delete(item))
-        try await model.restoreBackup(imported)
+        do {
+            let model = TodoStore(fileURL: file)
+            XCTAssertTrue(model.upsert(item))
+            let backup = directory.appendingPathComponent("export.json")
+            try await model.exportBackup(to: backup)
+            let imported = try TodoPersistence.readManualBackup(from: backup)
+            XCTAssertEqual(imported.version, 5)
+            XCTAssertTrue(model.delete(item))
+            try await model.restoreBackup(imported)
+        }
         let reload = TodoStore(fileURL: file)
         XCTAssertEqual(reload.item(withID: legacy.id), legacy)
         XCTAssertEqual(reload.item(withID: item.id), item)

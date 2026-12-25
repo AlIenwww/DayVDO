@@ -521,7 +521,7 @@ struct ContentView: View {
                     Button(L10n.string("重试")) { store.retryPersistence() }
                 } else if case .recoveryFailed = issue {
                     Button(L10n.string("重试")) { store.retryPersistence() }
-                } else {
+                } else if case .recoveryRequired = issue {
                     Button(L10n.string("处理…")) { isRecoveryPromptPresented = true }
                 }
                 Button(L10n.string("打开数据文件夹")) {
@@ -537,6 +537,8 @@ struct ContentView: View {
 
     private func persistenceMessage(_ issue: TodoStore.PersistenceIssue) -> String {
         switch issue {
+        case .blocked(let message):
+            return message
         case .recoveryRequired(_, let backupDate):
             if let backupDate {
                 return L10n.format(

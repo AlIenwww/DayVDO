@@ -192,7 +192,7 @@ final class TodoPersistenceTests: XCTestCase {
     func testUnchangedSaveDoesNotRewriteFileOrCreateBackup() async throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let writer = TodoPersistence(fileURL: file)
+        let writer = try TodoPersistence(fileURL: file)
         let snapshot = TodoSnapshot(items: [TodoItem(title: "Keep")], projects: [], tags: [], settings: AppSettings())
         try await writer.save(snapshot)
         let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
@@ -207,7 +207,7 @@ final class TodoPersistenceTests: XCTestCase {
     func testDelayedOlderSaveCannotOverwriteNewerGeneration() async throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let writer = TodoPersistence(fileURL: file)
+        let writer = try TodoPersistence(fileURL: file)
         let older = TodoSnapshot(items: [TodoItem(title: "Older")], projects: [], tags: [], settings: AppSettings())
         let newer = TodoSnapshot(items: [TodoItem(title: "Newer")], projects: [], tags: [], settings: AppSettings())
         try await writer.save(newer, generation: 2)
@@ -240,17 +240,20 @@ final class TodoPersistenceTests: XCTestCase {
     }
 
     @MainActor
-    func testSharedDirectoryOnlyUpgradesWhenRequiredAndRetainsCompatibleBackup() async throws {
+    func testStoreOnlyUpgradesWhenRequiredAndKeepsFiveLatestBackups() async throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let day = LocalDay(year: 2026, month: 12, day: 12)
         var item = TodoItem(title: "Compatible", startDate: day.date(), dueDate: day.adding(days: 2).date())
         let initial = TodoSnapshot(items: [item], projects: [], tags: [], settings: .init())
-        let writer = TodoPersistence(fileURL: file)
-        try await writer.save(initial)
+        try JSONEncoder().encode(initial).write(to: file)
         XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.version, 4)
-        let store = TodoStore(fileURL: file)
-        XCTAssertFalse(store.hasPendingPersistence, "Opening a v4 file must not migrate it")
+        do {
+            let store = TodoStore(fileURL: file)
+            XCTAssertTrue(store.canModify)
+            XCTAssertFalse(store.hasPendingPersistence, "Opening a v4 file must not migrate it")
+        }
+        let writer = try TodoPersistence(fileURL: file)
         item.toggleWork(on: day)
         for edit in 0..<9 {
             item.title = "Daily \(edit)"
@@ -260,7 +263,7 @@ final class TodoPersistenceTests: XCTestCase {
         let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .map(TodoPersistence.readManualBackup(from:))
         XCTAssertEqual(backups.count, 5)
-        XCTAssertEqual(backups.filter { $0.version == 4 }, [initial])
+        XCTAssertTrue(backups.allSatisfy { $0.version == 5 })
         XCTAssertTrue(backups.contains { $0.items.first?.title == "Daily 7" })
         XCTAssertEqual(TodoPersistence.load(from: file).snapshot?.version, 5)
         item.toggleWork(on: day)
@@ -277,7 +280,7 @@ final class TodoPersistenceTests: XCTestCase {
     func testBackupRetentionAndRecoverySkipDamagedNewestBackup() async throws {
         let file = try file()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let writer = TodoPersistence(fileURL: file)
+        let writer = try TodoPersistence(fileURL: file)
         var snapshot = TodoSnapshot(items: [], projects: [], tags: [], settings: AppSettings())
         for index in 0..<8 {
             snapshot.items = [TodoItem(title: "Revision \(index)")]
@@ -347,7 +350,7 @@ final class TodoPersistenceTests: XCTestCase {
         let data = Data("user-owned".utf8)
         for url in [manual, note] { try data.write(to: url) }
         try manager.createSymbolicLink(at: link, withDestinationURL: manual)
-        let writer = TodoPersistence(fileURL: file)
+        let writer = try TodoPersistence(fileURL: file)
         for revision in 0..<9 {
             try await writer.save(TodoSnapshot(items: [TodoItem(title: "Revision \(revision)")], projects: [], tags: [], settings: AppSettings()))
         }

@@ -28,7 +28,7 @@ final class TodoStore: ObservableObject {
     }
     @Published var settings = AppSettings() {
         didSet {
-            if persistsToDisk { L10n.configure(language: settings.language) }
+            if persistenceWriter != nil { L10n.configure(language: settings.language) }
             if settings != oldValue { scheduleSave() }
         }
     }
@@ -51,7 +51,9 @@ final class TodoStore: ObservableObject {
     @Published private(set) var isRestoringBackup = false
 
     var canModify: Bool { !isInitialLoading && !isReadOnly && !isRestoringBackup }
-    var canUseManualBackup: Bool { persistsToDisk && !isInitialLoading && recoveryTask == nil && !isRestoringBackup }
+    var canUseManualBackup: Bool {
+        persistenceWriter != nil && !isInitialLoading && recoveryTask == nil && !isRestoringBackup
+    }
     var canExportBackup: Bool { canUseManualBackup && (!isReadOnly || recoverySnapshot != nil) }
 
     weak var undoManager: UndoManager?
@@ -67,12 +69,14 @@ final class TodoStore: ObservableObject {
     }
 
     enum PersistenceIssue: Identifiable, Equatable {
+        case blocked(message: String)
         case recoveryRequired(hasBackup: Bool, backupDate: Date?)
         case recoveryFailed(action: RecoveryAction, message: String)
         case saveFailed(message: String)
 
         var id: String {
             switch self {
+            case .blocked: "blocked"
             case .recoveryRequired(let hasBackup, let backupDate):
                 "recovery-\(hasBackup)-\(backupDate?.timeIntervalSince1970 ?? 0)"
             case .recoveryFailed(let action, _): "recovery-failed-\(String(describing: action))"
@@ -89,18 +93,16 @@ final class TodoStore: ObservableObject {
     }
 
     let fileURL: URL
-    private let persistsToDisk: Bool
     private(set) var isNewInstallation = false
 
     /// Tutorial mutations use the same model and undo behavior, without disk or global locale effects.
     init(practiceSnapshot: TodoSnapshot) {
-        persistsToDisk = false
         fileURL = URL(fileURLWithPath: "/dev/null")
-        persistenceWriter = TodoPersistence(fileURL: fileURL)
+        persistenceWriter = nil
         applyLoadedSnapshot(ResolvedTodoSnapshot(practiceSnapshot).snapshot)
     }
 
-    private let persistenceWriter: TodoPersistence
+    private var persistenceWriter: TodoPersistence?
     private var itemsByProject: [UUID: [TodoItem]] = [:]
     private var itemPositions: [UUID: Int] = [:]
     private var projectSummaries: [UUID: ProjectSummary] = [:]
@@ -127,78 +129,73 @@ final class TodoStore: ObservableObject {
     private var recoverySnapshot: TodoSnapshot?
     private var hasUnsavedChanges = false
 
-    init(fileURL: URL? = nil, loadsAsynchronously: Bool? = nil) {
-        persistsToDisk = true
-        let resolvedURL = fileURL ?? Self.defaultFileURL
-        if fileURL == nil {
-            Self.migrateLegacyDataIfNeeded(to: resolvedURL)
-        }
-        // A present (even empty or corrupt) data file identifies an existing installation.
-        // An inaccessible directory must never be treated as first launch.
-        let parent = resolvedURL.deletingLastPathComponent()
-        isNewInstallation = Self.isNewDataLocation(resolvedURL)
-        if fileURL == nil {
-            let legacy = parent.deletingLastPathComponent().appendingPathComponent("Daymark/todos.json")
-            if FileManager.default.fileExists(atPath: legacy.path) { isNewInstallation = false }
-        }
-        self.fileURL = resolvedURL
-        persistenceWriter = TodoPersistence(fileURL: resolvedURL)
+    static var defaultFileURL: URL { AppDataLocation.standard.fileURL }
+
+    convenience init(fileURL: URL, loadsAsynchronously: Bool = false) {
+        self.init(location: AppDataLocation(fileURL: fileURL), loadsAsynchronously: loadsAsynchronously)
+    }
+
+    init(location: AppDataLocation, loadsAsynchronously: Bool = false,
+         legacyAppRunning: () -> Bool = { false }) {
+        fileURL = location.fileURL
         L10n.configure(language: settings.language)
-        if loadsAsynchronously ?? (fileURL == nil) {
-            // Read only preferences before any window is built. Decoding the
-            // task graph and rebuilding its indexes stays off the launch path.
+        let data: Data?
+        do {
+            var file = try TodoDataFile(location)
+            let migrated = try file.prepareForLaunch(legacyAppRunning: legacyAppRunning)
+            persistenceWriter = TodoPersistence(file: file)
+            if let migrated {
+                applyLoadResult(migrated)
+                return
+            }
+            data = file.contents
+            isNewInstallation = data == nil && !TodoDataFile.hasRecoveryFiles(at: fileURL)
+        } catch {
+            if case TodoFileError.inUse = error,
+               let snapshot = try? TodoPersistence.readManualBackup(from: fileURL) {
+                applyLoadedSnapshot(ResolvedTodoSnapshot(snapshot).snapshot)
+                L10n.configure(language: settings.language)
+            }
+            blockWrites(error)
+            return
+        }
+        let url = fileURL
+        if loadsAsynchronously {
+            // Preferences and the task graph must come from the same read.
+            struct Preferences: Decodable { var settings: AppSettings? }
             isLoading = true
-            settings = Self.startupSettings(from: resolvedURL)
+            settings = data.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0).settings } ?? AppSettings()
             isLoading = false
             isInitialLoading = true
             Task { [weak self] in
                 let result = await Task.detached(priority: .userInitiated) {
-                    TodoPersistence.load(from: resolvedURL)
+                    TodoPersistence.load(from: url, data: data)
                 }.value
                 self?.applyLoadResult(result)
             }
         } else {
-            applyLoadResult(TodoPersistence.load(from: resolvedURL))
+            applyLoadResult(TodoPersistence.load(from: url, data: data))
         }
     }
 
-    static func isNewDataLocation(_ url: URL) -> Bool {
-        do {
-            let names = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
-            return !names.contains(url.lastPathComponent) && !names.contains("Backups") && !names.contains("Corrupt")
-        } catch let error as NSError {
-            // Missing is new; unreadable or otherwise inaccessible is not.
-            return error.domain == NSCocoaErrorDomain
-                && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code)
+    private func blockWrites(_ error: Error) {
+        isReadOnly = true
+        persistenceWriter = nil
+        let message = switch error {
+        case TodoFileError.inUse:
+            L10n.string("另一个 DayVDO 正在使用这些数据。此窗口只读，退出另一个 DayVDO 后请重新打开。")
+        case TodoFileError.quitLegacyApp:
+            L10n.string("请先完全退出旧版 DayVDO，再重新打开此版本以迁移数据。")
+        case TodoFileError.newerVersion:
+            L10n.string("数据由更高版本的 DayVDO 保存。请更新应用后再打开，原文件已保留。")
+        case TodoFileError.changed:
+            L10n.string("数据文件已在其他地方更改。请重新打开 DayVDO。")
+        case TodoFileError.conflictSaved:
+            L10n.string("磁盘数据已更改。本次编辑已另存到 Conflicts 文件夹，请重新打开 DayVDO 核对。")
+        default:
+            L10n.format("无法打开数据文件，应用保持只读。%@", error.localizedDescription)
         }
-    }
-
-    private static func startupSettings(from fileURL: URL) -> AppSettings {
-        struct Preferences: Decodable { var settings: AppSettings? }
-        return (try? JSONDecoder().decode(Preferences.self,
-            from: Data(contentsOf: fileURL, options: .mappedIfSafe)))?.settings ?? AppSettings()
-    }
-
-    static var defaultFileURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("DayVDO", isDirectory: true)
-            .appendingPathComponent("todos.json")
-    }
-
-    private static func migrateLegacyDataIfNeeded(to destination: URL) {
-        guard isNewDataLocation(destination) else { return }
-        let legacyURL = destination.deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Daymark", isDirectory: true)
-            .appendingPathComponent("todos.json")
-        guard FileManager.default.fileExists(atPath: legacyURL.path),
-              let data = try? Data(contentsOf: legacyURL) else { return }
-
-        try? FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? data.write(to: destination, options: .atomic)
+        persistenceIssue = .blocked(message: message)
     }
 
     var todayItems: [TodoItem] {
@@ -630,7 +627,7 @@ final class TodoStore: ObservableObject {
     }
 
     func exportBackup(to url: URL) async throws {
-        guard canExportBackup else { throw CocoaError(.fileWriteUnknown) }
+        guard canExportBackup, let persistenceWriter else { throw CocoaError(.fileWriteUnknown) }
         try await persistenceWriter.exportBackup(currentSnapshot(), to: url)
     }
 
@@ -639,7 +636,7 @@ final class TodoStore: ObservableObject {
     }
 
     func restoreBackup(_ backup: ResolvedTodoSnapshot) async throws {
-        guard canUseManualBackup else { throw CocoaError(.fileWriteUnknown) }
+        guard canUseManualBackup, let persistenceWriter else { throw CocoaError(.fileWriteUnknown) }
         let previous = canExportBackup ? currentSnapshot() : nil
         isRestoringBackup = true
         saveGeneration &+= 1
@@ -650,8 +647,16 @@ final class TodoStore: ObservableObject {
             if hasUnsavedChanges { scheduleSave() }
         }
 
-        try await persistenceWriter.restoreManualBackup(backup.snapshot, preserving: previous,
-            preserveOriginalFile: isReadOnly, generation: saveGeneration)
+        do {
+            try await persistenceWriter.restoreManualBackup(backup.snapshot, preserving: previous,
+                preserveOriginalFile: isReadOnly, generation: saveGeneration)
+        } catch TodoFileError.changed {
+            // Pending edits still go through save(), which preserves a conflict copy.
+            if !hasUnsavedChanges { blockWrites(TodoFileError.changed) }
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSLocalizedDescriptionKey: L10n.string("数据文件已在其他地方更改。请重新打开 DayVDO。")
+            ])
+        }
         applyLoadedSnapshot(backup.snapshot)
         undoManager?.removeAllActions(withTarget: self)
         recoverySnapshot = nil
@@ -670,7 +675,7 @@ final class TodoStore: ObservableObject {
         case .saveFailed:
             guard !isReadOnly else { return }
             scheduleSave(delayNanoseconds: 0)
-        case .recoveryRequired, nil:
+        case .blocked, .recoveryRequired, nil:
             break
         }
     }
@@ -685,21 +690,8 @@ final class TodoStore: ObservableObject {
     }
 
     func restoreLatestBackupNow() async {
-        guard persistsToDisk, !isRestoringBackup, let recoverySnapshot else { return }
-        do {
-            try await persistenceWriter.replaceCorruptPrimary(with: recoverySnapshot)
-            applyLoadedSnapshot(recoverySnapshot)
-            self.recoverySnapshot = nil
-            isReadOnly = false
-            hasUnsavedChanges = false
-            persistenceIssue = nil
-        } catch {
-            isReadOnly = true
-            persistenceIssue = .recoveryFailed(
-                action: .restoreBackup,
-                message: error.localizedDescription
-            )
-        }
+        guard let recoverySnapshot else { return }
+        await recover(recoverySnapshot, action: .restoreBackup)
     }
 
     func continueWithEmptyData() {
@@ -712,27 +704,30 @@ final class TodoStore: ObservableObject {
     }
 
     func continueWithEmptyDataNow() async {
-        guard persistsToDisk, !isRestoringBackup else { return }
         let empty = TodoSnapshot(items: [], projects: [], tags: [], settings: settings)
+        await recover(empty, action: .replaceWithEmptyData)
+    }
+
+    private func recover(_ snapshot: TodoSnapshot, action: RecoveryAction) async {
+        guard let persistenceWriter, isReadOnly, !isRestoringBackup else { return }
         do {
-            try await persistenceWriter.replaceCorruptPrimary(with: empty)
-            applyLoadedSnapshot(empty)
+            try await persistenceWriter.replaceCorruptPrimary(with: snapshot)
+            applyLoadedSnapshot(snapshot)
             recoverySnapshot = nil
             isReadOnly = false
             hasUnsavedChanges = false
             persistenceIssue = nil
+        } catch TodoFileError.changed {
+            blockWrites(TodoFileError.changed)
         } catch {
-            isReadOnly = true
-            persistenceIssue = .recoveryFailed(
-                action: .replaceWithEmptyData,
-                message: error.localizedDescription
-            )
+            persistenceIssue = .recoveryFailed(action: action, message: error.localizedDescription)
         }
     }
 
     @discardableResult
     func flushPersistence() async -> Bool {
-        guard persistsToDisk else { return true }
+        guard let persistenceWriter else { return true }
+        guard !isInitialLoading else { return false }
         guard !isRestoringBackup else { return false }
         saveGeneration &+= 1
         while true {
@@ -754,7 +749,7 @@ final class TodoStore: ObservableObject {
                 return true
             } catch {
                 guard generation == saveGeneration else { continue }
-                persistenceIssue = .saveFailed(message: error.localizedDescription)
+                handleSaveFailure(error)
                 return false
             }
         }
@@ -813,8 +808,17 @@ final class TodoStore: ObservableObject {
         settings = preservingSettings ? currentSettings : snapshot.settings
     }
 
+    private func handleSaveFailure(_ error: Error) {
+        if case TodoFileError.conflictSaved = error {
+            hasUnsavedChanges = false
+            blockWrites(error)
+        } else {
+            persistenceIssue = .saveFailed(message: error.localizedDescription)
+        }
+    }
+
     private func scheduleSave(delayNanoseconds: UInt64 = 150_000_000) {
-        guard persistsToDisk, !isLoading, !isReadOnly, !isRestoringBackup else { return }
+        guard persistenceWriter != nil, !isLoading, canModify else { return }
         hasUnsavedChanges = true
         saveGeneration &+= 1
         let generation = saveGeneration
@@ -825,8 +829,8 @@ final class TodoStore: ObservableObject {
                 try Task.checkCancellation()
                 // Capture only after debouncing, without retaining the store
                 // or its arrays throughout the wait.
-                guard let self, generation == self.saveGeneration else { return }
-                try await self.persistenceWriter.save(self.currentSnapshot(), generation: generation)
+                guard let self, generation == self.saveGeneration, let persistenceWriter = self.persistenceWriter else { return }
+                try await persistenceWriter.save(self.currentSnapshot(), generation: generation)
                 guard !Task.isCancelled, generation == self.saveGeneration else { return }
                 self.pendingSaveTask = nil
                 self.hasUnsavedChanges = false
@@ -836,7 +840,7 @@ final class TodoStore: ObservableObject {
             } catch {
                 guard let self, !Task.isCancelled, generation == self.saveGeneration else { return }
                 self.pendingSaveTask = nil
-                self.persistenceIssue = .saveFailed(message: error.localizedDescription)
+                self.handleSaveFailure(error)
             }
         }
     }
@@ -875,13 +879,13 @@ final class TodoStore: ObservableObject {
     }
 
     func installPracticeUndo(_ snapshot: TodoSnapshot, name: String) {
-        guard !persistsToDisk, let undoManager else { return }
+        guard persistenceWriter == nil, canModify, let undoManager else { return }
         undoManager.registerUndo(withTarget: self) { $0.restoreSnapshot(snapshot, actionName: name) }
         undoManager.setActionName(name)
     }
 
     private func restoreSnapshot(_ snapshot: TodoSnapshot, actionName: String) {
-        guard !isRestoringBackup else { return }
+        guard canModify else { return }
         let inverse = currentSnapshot()
         isApplyingUndo = true
         applyLoadedSnapshot(ResolvedTodoSnapshot(snapshot).snapshot, preservingSettings: true)

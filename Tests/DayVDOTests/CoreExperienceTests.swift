@@ -7,7 +7,7 @@ final class CoreExperienceTests: XCTestCase {
     func testDefaultStoreUsesProductionApplicationSupportDirectory() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         XCTAssertEqual(TodoStore.defaultFileURL,
-                       base.appendingPathComponent("DayVDO", isDirectory: true).appendingPathComponent("todos.json"))
+                       base.appendingPathComponent("DayVDO/Data/todos.json"))
     }
 
     func testLocalDayRoundTripsAndStaysTheSameAcrossTimeZones() throws {
@@ -97,15 +97,17 @@ final class CoreExperienceTests: XCTestCase {
     func testCorruptPrimaryOffersBackupAndRestoresWithoutDeletingCorruptFile() async throws {
         let location = try temporaryStoreLocation()
         defer { try? FileManager.default.removeItem(at: location.directory) }
-        let store = TodoStore(fileURL: location.file)
-        var item = TodoItem(title: "可恢复版本")
-        store.upsert(item)
-        var didSave = await store.flushPersistence()
-        XCTAssertTrue(didSave)
-        item.title = "当前版本"
-        store.upsert(item)
-        didSave = await store.flushPersistence()
-        XCTAssertTrue(didSave)
+        do {
+            let store = TodoStore(fileURL: location.file)
+            var item = TodoItem(title: "可恢复版本")
+            store.upsert(item)
+            var didSave = await store.flushPersistence()
+            XCTAssertTrue(didSave)
+            item.title = "当前版本"
+            store.upsert(item)
+            didSave = await store.flushPersistence()
+            XCTAssertTrue(didSave)
+        }
         try Data("not-json".utf8).write(to: location.file, options: .atomic)
 
         let recovered = TodoStore(fileURL: location.file)
@@ -134,15 +136,17 @@ final class CoreExperienceTests: XCTestCase {
             try? FileManager.default.removeItem(at: location.directory.deletingLastPathComponent()
                 .appendingPathComponent(location.directory.lastPathComponent + "-blocker"))
         }
-        let writer = TodoStore(fileURL: location.file)
-        var item = TodoItem(title: "备份版本")
-        XCTAssertTrue(writer.upsert(item))
-        var didSave = await writer.flushPersistence()
-        XCTAssertTrue(didSave)
-        item.title = "损坏前版本"
-        XCTAssertTrue(writer.upsert(item))
-        didSave = await writer.flushPersistence()
-        XCTAssertTrue(didSave)
+        do {
+            let writer = TodoStore(fileURL: location.file)
+            var item = TodoItem(title: "备份版本")
+            XCTAssertTrue(writer.upsert(item))
+            var didSave = await writer.flushPersistence()
+            XCTAssertTrue(didSave)
+            item.title = "损坏前版本"
+            XCTAssertTrue(writer.upsert(item))
+            didSave = await writer.flushPersistence()
+            XCTAssertTrue(didSave)
+        }
         try Data("not-json".utf8).write(to: location.file, options: .atomic)
 
         let recovered = TodoStore(fileURL: location.file)
@@ -177,9 +181,11 @@ final class CoreExperienceTests: XCTestCase {
         let location = try temporaryStoreLocation()
         defer { try? FileManager.default.removeItem(at: location.directory) }
         let blocker = location.directory.appendingPathComponent("blocked")
-        try Data("file".utf8).write(to: blocker)
+        let moved = location.directory.appendingPathComponent("moved")
         let store = TodoStore(fileURL: blocker.appendingPathComponent("todos.json"))
-        store.upsert(TodoItem(title: "无法保存"))
+        XCTAssertTrue(store.upsert(TodoItem(title: "无法保存")))
+        try FileManager.default.moveItem(at: blocker, to: moved)
+        try Data("file".utf8).write(to: blocker)
 
         let didSave = await store.flushPersistence()
         XCTAssertFalse(didSave)
@@ -188,6 +194,7 @@ final class CoreExperienceTests: XCTestCase {
         }
 
         try FileManager.default.removeItem(at: blocker)
+        try FileManager.default.moveItem(at: moved, to: blocker)
         let retried = await store.flushPersistence()
         XCTAssertTrue(retried)
         XCTAssertNil(store.persistenceIssue)

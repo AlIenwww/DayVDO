@@ -4,6 +4,55 @@
 
 ## English
 
+### v1.1.0 — Multi-day to-dos and a menu bar agenda
+
+**Before upgrading**
+
+Quit the older version of DayVDO before opening v1.1.0 for the first time. DayVDO checks and copies your data into `~/Library/Application Support/DayVDO/Data/`, keeping the original file and backups. After migration, edits made in one version stay in that version. If you go back to v1.0.1, you’ll see the older copy of your data.
+
+**Added**
+
+- Schedule one to-do on several dates, even across months or with gaps between days. In the date picker, click individual days or drag across a range to select or deselect them.
+- Track progress one day at a time in Today, Calendar, or the menu bar. A checkmark inside the progress ring marks a day as done. Checking off the last remaining day completes the to-do.
+- Use **Complete entire to-do** to finish early, or **Reset progress** to clear the daily checkmarks.
+- In Calendar, drag a single day to move it along with its progress. Hold Shift while dragging to move all dates together and preserve the gaps. Drag the end of a continuous run to extend or shorten it.
+- Press Delete on a selected day of a multi-day to-do to remove just that date. To remove the whole to-do, right-click and choose **Delete entire to-do**.
+- The macOS menu bar now shows a short title for the current time block. When blocks overlap, a count shows how many others are in progress.
+- Click the DayVDO menu bar icon to see current and upcoming blocks with their times, view up to five other to-dos for today, or check off a to-do directly.
+
+**Improved**
+
+- In Calendar, each selected day shows the to-do’s title, progress ring, and tag color. Adjacent cards share a background, with gaps on unselected days.
+- Date filters match only the selected days. The last selected date determines when a to-do becomes overdue.
+- Copying a multi-day to-do in Calendar preserves the spacing between dates and starts the new copy with no progress.
+- When dates change, DayVDO asks how to handle only the time blocks that fall outside the new selection. An overnight block is handled as a whole if it extends into an unselected day.
+- Slow scrolling in Calendar settles on the nearest day in week view or the nearest week in month view. A short flick advances one week or month, while a longer flick can travel farther. You can reverse direction mid-animation.
+- The month and year in the Calendar header start updating as soon as the calendar begins to snap into place.
+- Switching between week and month views responds more quickly, including when you switch back mid-transition.
+- Checking or unchecking a to-do in Today gives immediate feedback. The checkmark, strikethrough, and card move together as the item changes groups.
+- When drawing a time block, its edges snap more readily to nearby blocks and stay aligned through small pointer movements.
+
+**Fixed**
+
+- Older versions can no longer overwrite the new app’s data. If multiple copies of v1.1.0 open the same data, only the first can edit it.
+- DayVDO now leaves files in a newer, unsupported format intact and prompts you to update the app.
+- If another app changes the data file before DayVDO saves, DayVDO keeps the file on disk, saves pending edits in `Data/Conflicts/`, and switches to read-only mode. Reopen DayVDO to review and restore a copy under **Settings → Data**.
+- Fixed Calendar sometimes deleting a previously selected to-do or time block after you navigated away or switched views.
+- After checking off every day of a multi-day to-do, you can now uncheck a specific day without undoing the last day you checked instead.
+- Fixed month view hiding a multi-day to-do just because the previous day was full. Each day now fills its available rows before showing how many items remain hidden.
+- Fixed Calendar occasionally opening on the wrong date, skipping months during rapid navigation, or moving in the wrong direction after reversing course.
+- Fixed some visible to-dos becoming unclickable after filtering in Calendar.
+- Fixed drag previews lingering when you switched calendar views during a drag.
+- Fixed blurred or misplaced date labels after switching views and restored the translucent background of the Calendar toolbar and headers.
+- Fixed jumps during rapid pinch-to-zoom gestures in Today and week view, and scrolling getting stuck after switching views mid-gesture.
+- In Today, clearing an estimated duration and clicking outside the popover now removes the estimate.
+- Pressing Return in the estimated duration popover saves and closes it without opening the scheduling dialog.
+
+**Known issues**
+
+- Saving an open to-do editor can overwrite progress recorded in the menu bar while the editor was open. Save your edits before checking off the same to-do in the menu bar.
+- If you manually complete a multi-day to-do and then remove its unfinished dates, unchecking a remaining day can leave the progress count at 100% while the status reads **In Progress**.
+
 ### v1.0.1 — Backup recovery and to-do fixes
 
 **Fixed**
@@ -333,6 +382,55 @@
 - Added locally stored to-dos with notes, due dates, priorities, and completion status.
 
 ## 简体中文
+
+### v1.1.0 — 多日待办与菜单栏日程
+
+**升级前须知**
+
+首次打开 v1.1.0 前，请先完全退出旧版 DayVDO。新版会校验原有数据并复制到 `~/Library/Application Support/DayVDO/Data/`，保留旧版的原文件和备份。迁移后，新旧版本各自保存修改。回到 v1.0.1 时，看到的是旧版保留的那份数据。
+
+**新增**
+
+- 一条待办可以安排在多个不连续的日期，也可以跨月选择。在日期选择器中单击可选中或取消某一天，拖动可批量选择或取消一段日期。
+- 可在「今日安排」、日历或菜单栏逐日打勾。进度环中的对勾表示当天已做，所有选定日期都打勾后，整条待办自动完成。
+- 在状态菜单中选择「完成整个待办」可提前结束任务，选择「重置进度」可清除每天的勾选记录。
+- 在日历中拖动某一天，该天的完成记录会随日期一起移动。按住 Shift 拖动可整体改期，保留日期间隔。拖动连续日期的两端可延长或缩短这一段。
+- 在日历中选中多日待办的某一天，按 Delete 只移除该日期。要删除整条待办，可右键选择「删除整个待办」。
+- macOS 菜单栏会显示当前安排的简短标题。多项安排同时进行时，标题旁会显示其余安排的数量。
+- 点击菜单栏中的 DayVDO 图标，可查看「当前安排」和「下一项安排」的起止时间，以及最多 5 条其他今日待办，也可直接勾选完成。
+
+**改进**
+
+- 多日待办在日历的每个选定日期都显示标题、进度环和标签色条。相邻卡片用底色相连，未选日期留空。
+- 日期筛选只匹配选中的日期，是否逾期以最后一个选定日期为准。
+- 在日历中复制多日待办时，副本保留原有日期间隔，完成进度从零开始。
+- 改期时，只需确认如何处理落在新选日期之外的时间块。跨午夜的安排只要有一部分落在未选日期，就会整段处理。
+- 日历慢速滚动时，周视图就近对齐到天，月视图就近对齐到周。快速短滑可翻一周或一个月，长滑可连续翻页，动画中途也能反向滑动。
+- 滚动日历后松手，顶部年月标题会在日历开始吸附时同步更新。
+- 加快周／月视图的切换响应，改善动画中途点回原视图时的过渡效果。
+- 在「今日安排」勾选或取消完成时，卡片立即响应。对勾、删除线和卡片随分组变化一起过渡。
+- 在时间线上拖动创建安排时，更容易对齐相邻时间块的边缘。吸附后轻微移动鼠标也能保持对齐。
+
+**修复**
+
+- 修复旧版可能覆盖新版数据的问题。同时运行多个 v1.1.0 时，只有最先打开这份数据的应用可以编辑。
+- 打开更高版本保存且当前无法识别的数据文件时，DayVDO 会保留原文件并提示更新应用。
+- 保存前若发现其他程序已改写数据文件，DayVDO 会保留磁盘上的文件，将本次编辑另存到 `Data/Conflicts/`，并切换到只读模式。重新打开应用后，可在「设置 → 数据」中核对并恢复副本。
+- 修复日历翻页或切换视图后，按 Delete 可能误删先前选中的待办或时间块的问题。
+- 修复多日待办逐日打勾、自动完成后，取消某一天的勾选却误取消最后一次勾选的问题。
+- 修复多日待办因前一天排满而在次日仍被隐藏的问题。月视图现在会先用满每天可用的行数，再按实际隐藏数量显示「另有 X 项」。
+- 修复日历偶尔打开到错误日期、快速连续翻月时漏翻，以及反向点击时翻错方向的问题。
+- 修复在日历中切换筛选条件后，部分可见待办无法点击的问题。
+- 修复拖动待办期间切换日历视图后，拖动预览残留的问题。
+- 修复切换视图后日期文字模糊、错位的问题，恢复日历顶部工具栏、年月栏和星期栏的半透明效果。
+- 修复「今日安排」和日历周视图快速捏合缩放时画面跳动，以及缩放中途切换视图后无法正常滚动的问题。
+- 在「今日安排」清空预计时长并点击弹窗外部后，时长会恢复为未设置，卡片显示「—」。
+- 在预计时长弹窗中按回车可保存并关闭弹窗，避免误开安排时间的窗口。
+
+**已知问题**
+
+- 编辑待办期间，如果在菜单栏勾选同一条待办，随后保存编辑可能覆盖刚记录的进度。请先保存编辑，再到菜单栏勾选。
+- 手动完成整条多日待办后，如果移除尚未打勾的日期，再取消剩余某一天的勾选，状态可能变成「进行中」，进度却仍显示全部完成。
 
 ### v1.0.1 — 备份恢复与待办修复
 

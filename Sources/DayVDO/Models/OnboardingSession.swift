@@ -140,6 +140,7 @@ final class OnboardingSession: ObservableObject {
     }
 
     func open(_ lesson: GuideCourse = .tour) {
+        guard formal.canModify else { return }
         if isPresented { guard close() else { return } }
         releasePractice()
         course = lesson

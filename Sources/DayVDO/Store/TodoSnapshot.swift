@@ -4,8 +4,7 @@ struct TodoSnapshot: Codable, Sendable, Equatable {
     static let currentVersion = 5
     static let continuousDateVersion = 4
 
-    // Debug builds and 1.0.1 share a directory. Do not upgrade a file
-    // merely because the app supports a newer format.
+    // Use the oldest format that can represent this snapshot without losing progress.
     static func storageVersion(for items: [TodoItem]) -> Int {
         items.contains(where: \.requiresMultiDateFormat) ? currentVersion : continuousDateVersion
     }
