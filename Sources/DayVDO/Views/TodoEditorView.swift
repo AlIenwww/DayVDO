@@ -225,7 +225,9 @@ struct TodoEditorView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L10n.string("任务日期"))
             .accessibilityValue(dateInput.selection.summary(compact: false))
-            .popover(isPresented: $isShowingDatePicker, arrowEdge: .bottom) {
+            // The summary grows to the left while the picker stays open.
+            .popover(isPresented: $isShowingDatePicker,
+                     attachmentAnchor: .point(.bottomTrailing), arrowEdge: .bottom) {
                 TodoDatePicker(input: $dateInput, presented: $isShowingDatePicker,
                                startsOnMonday: store.settings.startWeekOnMonday)
             }

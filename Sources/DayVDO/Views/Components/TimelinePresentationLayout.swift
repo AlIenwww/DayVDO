@@ -22,6 +22,21 @@ struct PositionedSchedulePopover<Content: View>: View {
     }
 }
 
+struct TimelineResizeHandle: View {
+    let edge: VerticalEdge
+    let height: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Color.clear
+            .frame(height: height)
+            .contentShape(Rectangle())
+            .pointerStyle(isEnabled ? .frameResize(position: edge == .top ? .top : .bottom) : nil)
+            .accessibilityLabel(L10n.string(edge == .top ? "调整开始时间" : "调整结束时间"))
+            .help(L10n.string("拖动调整时长"))
+    }
+}
+
 enum TimelineScheduleShape {
     static func shape(placement _: DayPlanningPolicy.Placement, radius: CGFloat) -> UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius,

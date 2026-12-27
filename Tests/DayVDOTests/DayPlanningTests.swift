@@ -9,10 +9,12 @@ final class DayPlanningTests: XCTestCase {
         var value = DaySchedule(startDay: friday, startMinute: 1380, durationMinutes: 120,
                                 content: .independent(title: "Evening", notes: ""))
         XCTAssertEqual(value.interval(on: friday), 1380..<1440)
+        XCTAssertEqual(value.lastDay, friday.adding(days: 1))
         XCTAssertEqual(value.interval(on: friday.adding(days: 1)), 0..<60)
         XCTAssertNil(value.interval(on: friday.adding(days: -1)))
         XCTAssertNil(value.interval(on: friday.adding(days: 2)))
         value.durationMinutes = 60
+        XCTAssertEqual(value.lastDay, friday)
         XCTAssertNil(value.interval(on: friday.adding(days: 1)))
         value.durationMinutes = 1440
         XCTAssertEqual(value.interval(on: friday.adding(days: 1)), 0..<1380)

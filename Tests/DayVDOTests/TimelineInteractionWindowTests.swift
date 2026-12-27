@@ -147,6 +147,39 @@ final class TimelineInteractionWindowTests: XCTestCase {
         }
     }
 
+    func testBothTimelinesResizeFromTheTopAndBottomEdges() throws {
+        for week in [false, true] {
+            let fixture = makeWindow(acceptsActivationDrag: true)
+            defer { close(fixture) }
+            let window = fixture.window
+            if week {
+                window.contentView = NSHostingView(rootView: CalendarWeekTimeline(week: day,
+                    visibility: .init(showCompleted: true), hourHeight: .constant(90),
+                    scrollMinute: .constant(480), presentationCache: CalendarWeekPresentationCache(),
+                    editTodo: { _ in }).allowsWindowActivationEvents(true).environmentObject(fixture.store))
+                settle()
+            }
+            func point(_ y: CGFloat) -> CGPoint {
+                screenPoint(x: week ? 130 : 330, yFromTop: y, in: window)
+            }
+            func resize(at y: CGFloat) throws -> DaySchedule {
+                mouse(.leftMouseDown, at: point(y), in: window)
+                mouse(.leftMouseDragged, at: point(y + 7), in: window)
+                mouse(.leftMouseDragged, at: point(y + 15), in: window)
+                mouse(.leftMouseUp, at: point(y + 15), in: window)
+                settle()
+                return try XCTUnwrap(fixture.store.schedule(withID: fixture.schedule.id))
+            }
+            // 09:00–10:00 occupies y=102...192 at 90 pt/hour. Drag each edge by 10 minutes.
+            let start = try resize(at: 104)
+            XCTAssertEqual(start.startMinute, 550, "week=\(week)")
+            XCTAssertEqual(start.endMinute, 600, "week=\(week)")
+            let end = try resize(at: 190)
+            XCTAssertEqual(end.startMinute, 550, "week=\(week)")
+            XCTAssertEqual(end.endMinute, 610, "week=\(week)")
+        }
+    }
+
     func testWeekArrangementCanMoveAcrossDaysAndCancelAnotherMove() throws {
         let fixture = makeWindow()
         defer { close(fixture) }
@@ -485,18 +518,79 @@ final class TimelineInteractionWindowTests: XCTestCase {
         XCTAssertEqual(fixture.store.schedules, [fixture.schedule])
     }
 
+    func testProjectDeadlinePickerStaysInPlaceAcrossMonths() throws {
+        let fixture = makeWindow()
+        defer { close(fixture) }
+        let project = TodoProject(title: "Project", dueDate: day.date())
+        let window = fixture.window
+        window.contentView = NSHostingView(rootView: ProjectEditorView(project: project, isEditing: true) { _ in true }
+            .environmentObject(fixture.store))
+        settle()
+        let content = try XCTUnwrap(window.contentView)
+        let height = content.bounds.height / 2 + content.fittingSize.height / 2
+        click(screenPoint(x: content.bounds.midX + 205, yFromTop: height - 80, in: window), in: window)
+        settle()
+        let popup = try XCTUnwrap(window.childWindows?.first(where: \.isVisible))
+        func calendar(in view: NSView) -> NSDatePicker? {
+            if let picker = view as? NSDatePicker { return picker }
+            return view.subviews.lazy.compactMap { calendar(in: $0) }.first
+        }
+        let picker = try XCTUnwrap(calendar(in: try XCTUnwrap(popup.contentView)))
+        let initial = popup.frame
+        for offset in [18, -31, 90] {
+            picker.dateValue = day.adding(days: offset).date()
+            XCTAssertTrue(picker.sendAction(try XCTUnwrap(picker.action), to: picker.target))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.24))
+            XCTAssertTrue(popup.isVisible)
+            XCTAssertEqual(popup.frame, initial)
+        }
+        escape(in: popup)
+    }
+
+    func testTaskDateGridStaysUnderPointerAcrossChangesToSummaryWidth() throws {
+        let fixture = makeWindow()
+        defer { close(fixture) }
+        let item = TodoItem(title: "Change dates", dueDate: day.date())
+        let (sheet, picker) = try openTaskDatePicker(for: item, in: fixture)
+        func grid(in view: NSView) -> NSView? {
+            if view.bounds.size == CGSize(width: 252, height: 192), view.isFlipped { return view }
+            return view.subviews.lazy.compactMap { grid(in: $0) }.first
+        }
+        let board = try XCTUnwrap(grid(in: try XCTUnwrap(picker.contentView)))
+        func screenFrame() -> CGRect {
+            picker.convertToScreen(board.convert(board.bounds, to: nil))
+        }
+        let initial = screenFrame()
+        // October 5, 2026 is a Monday. Add a contiguous and a separate date,
+        // then deselect them, without recalculating the pointer from the popover.
+        for column in [1, 4, 1, 4, 0, 3] {
+            let point = CGPoint(x: initial.minX + CGFloat(column * 36 + 18), y: initial.maxY - 48)
+            click(point, in: picker)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.24))
+            XCTAssertTrue(picker.isVisible)
+            XCTAssertEqual(screenFrame(), initial)
+        }
+        let first = CGPoint(x: initial.minX + 18, y: initial.maxY - 48)
+        let second = CGPoint(x: first.x + 36, y: first.y)
+        mouse(.leftMouseDown, at: first, in: picker)
+        mouse(.leftMouseDragged, at: second, in: picker)
+        mouse(.leftMouseUp, at: second, in: picker)
+        settle()
+        XCTAssertEqual(screenFrame(), initial)
+        escape(in: picker)
+        settle()
+        let height = try XCTUnwrap(sheet.contentView).bounds.height
+        click(screenPoint(x: 460, yFromTop: height - 26, in: sheet), in: sheet)
+        settle()
+        let saved = try XCTUnwrap(fixture.store.item(withID: item.id))
+        let separate = day.adding(days: 3)
+        XCTAssertEqual(saved.dates, TodoDates([day...day.adding(days: 1), separate...separate]))
+    }
+
     func testTaskEditorEscapeClosesNestedPickerBeforeDiscardingTaskDraft() throws {
         let fixture = makeWindow()
         defer { close(fixture) }
-        fixture.probe.editingItem = fixture.item
-        settle()
-        let sheet = try XCTUnwrap(fixture.window.attachedSheet)
-        // The date control is directly above the duration fields. Measure
-        // from the bottom to accommodate changes in the editor header.
-        let sheetHeight = try XCTUnwrap(sheet.contentView).bounds.height
-        click(screenPoint(x: 440, yFromTop: sheetHeight - 218, in: sheet), in: sheet)
-        settle()
-        let picker = try XCTUnwrap(sheet.childWindows?.first(where: \.isVisible))
+        let (sheet, picker) = try openTaskDatePicker(for: fixture.item, in: fixture)
         if !DayVDOTestWindow.visibleTests {
             XCTAssertFalse(NSApp.isActive)
             XCTAssertLessThan(picker.level.rawValue, Int(CGWindowLevelForKey(.desktopWindow)))
@@ -599,6 +693,19 @@ final class TimelineInteractionWindowTests: XCTestCase {
         fixture.probe.editingItem = nil
         settle()
         fixture.window.close()
+    }
+
+    private func openTaskDatePicker(for item: TodoItem, in fixture: Fixture) throws -> (NSWindow, NSWindow) {
+        fixture.probe.editingItem = item
+        settle()
+        let sheet = try XCTUnwrap(fixture.window.attachedSheet)
+        // The date control is directly above the duration fields. Measure
+        // from the bottom to accommodate changes in the editor header.
+        let sheetHeight = try XCTUnwrap(sheet.contentView).bounds.height
+        click(screenPoint(x: 440, yFromTop: sheetHeight - 218, in: sheet), in: sheet)
+        settle()
+        let picker = try XCTUnwrap(sheet.childWindows?.first(where: \.isVisible))
+        return (sheet, picker)
     }
 
     private func editorWindow(_ fixture: Fixture) -> NSWindow? {

@@ -420,21 +420,21 @@ struct CalendarWeekTimeline: View {
         }
         .accessibilityAction(named: L10n.string("编辑安排")) { editSchedule(schedule) }
         .accessibilityAction { editSchedule(schedule) }
-        .overlay(alignment: .top) { if schedule.startDay == day { handle(mode: .start, height: height) } }
+        .overlay(alignment: .top) {
+            if schedule.startDay == day {
+                TimelineResizeHandle(edge: .top, height: resizeHandleHeight(for: height))
+            }
+        }
         .overlay(alignment: .bottom) {
-            if schedule.endMinute - schedule.startDay.distance(to: day) * 1440 <= 1440 { handle(mode: .end, height: height) }
+            if schedule.lastDay == day {
+                TimelineResizeHandle(edge: .bottom, height: resizeHandleHeight(for: height))
+            }
         }
         .contextMenu {
             Button(L10n.string("编辑安排")) { editSchedule(schedule) }
             if let todo { TodoStatusMenuItems(item: todo) }
             Button(L10n.string("移除安排"), role: .destructive) { store.deleteSchedule(schedule.id) }
         }
-    }
-
-    private func handle(mode: WeekSchedulePolicy.Mode, height: CGFloat) -> some View {
-        Color.clear.frame(height: resizeHandleHeight(for: height)).contentShape(Rectangle())
-            .onHover { if $0 { NSCursor.resizeUpDown.set() } else { NSCursor.arrow.set() } }
-            .accessibilityLabel(L10n.string(mode == .start ? "调整开始时间" : "调整结束时间"))
     }
 
     private func editSchedule(_ schedule: DaySchedule) {
@@ -537,8 +537,7 @@ struct CalendarWeekTimeline: View {
                   let schedule = presentation.schedulesByID[placement.id] else { continue }
             let handle = resizeHandleHeight(for: bottom - top)
             if schedule.startDay == day, y < top + handle { return (schedule, .start) }
-            if schedule.endMinute - schedule.startDay.distance(to: day) * 1440 <= 1440,
-               y >= bottom - handle { return (schedule, .end) }
+            if schedule.lastDay == day, y >= bottom - handle { return (schedule, .end) }
             return (schedule, .move)
         }
         return (nil, .move)

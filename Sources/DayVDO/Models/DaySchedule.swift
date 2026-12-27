@@ -34,11 +34,12 @@ struct DaySchedule: Identifiable, Codable, Equatable, Sendable {
     }
     var endMinute: Int { startMinute + durationMinutes }
 
-    /// The end is exclusive: an arrangement ending at midnight occupies only
-    /// its starting day. A partially overlapping arrangement stays indivisible.
+    /// An end at midnight belongs to the preceding day's block.
+    var lastDay: LocalDay { startDay.adding(days: (endMinute - 1) / 1440) }
+
+    /// A partially overlapping arrangement stays indivisible.
     func isContained(in days: ClosedRange<LocalDay>) -> Bool {
-        let lastDay = startDay.adding(days: (endMinute - 1) / 1440)
-        return days.contains(startDay) && days.contains(lastDay)
+        days.contains(startDay) && days.contains(lastDay)
     }
 
     func interval(on day: LocalDay) -> Range<Int>? {

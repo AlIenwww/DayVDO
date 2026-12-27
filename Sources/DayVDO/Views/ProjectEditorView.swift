@@ -99,7 +99,8 @@ struct ProjectEditorView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .popover(isPresented: $isShowingDatePicker, arrowEdge: .bottom) {
+                        .popover(isPresented: $isShowingDatePicker,
+                                 attachmentAnchor: .point(.bottomTrailing), arrowEdge: .bottom) {
                             BorderlessCalendarPicker(
                                 selection: Binding(
                                     get: { draft.dueDate ?? .now },

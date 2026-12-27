@@ -575,7 +575,7 @@ struct DayTimelineView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if height >= 24 && schedule.endMinute - schedule.startDay.distance(to: day) * 1440 <= 1440 {
+            if height >= 24 && schedule.lastDay == day {
                 resizeHandle(schedule, mode: .end)
             }
         }
@@ -625,14 +625,8 @@ struct DayTimelineView: View {
     }
 
     private func resizeHandle(_ schedule: DaySchedule, mode: Mode) -> some View {
-        Color.clear
-            .contentShape(Rectangle()).frame(height: 7)
+        TimelineResizeHandle(edge: mode == .start ? .top : .bottom, height: 7)
             .gesture(blockGesture(schedule, mode: mode))
-            .onHover { hovering in
-                if hovering { NSCursor.resizeUpDown.set() }
-                else { NSCursor.arrow.set() }
-            }
-            .help(L10n.string("拖动调整时长"))
     }
 
     private var needsInteractionTicks: Bool {
