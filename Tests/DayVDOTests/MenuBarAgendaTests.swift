@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import XCTest
 @testable import DayVDO
 
@@ -32,8 +33,246 @@ final class MenuBarAgendaTests: XCTestCase {
         XCTAssertTrue(boundary.upcoming.isEmpty)
     }
 
-    func testStatusButtonOpensPanelAndReflectsStoreChanges() async throws {
+    @available(macOS 27.0, *)
+    private func makeDetachedItem() -> (DayVDOTestWindow, DetachedStatusItem) {
+        _ = NSApplication.shared
+        let window = DayVDOTestWindow(contentRect: NSRect(x: 200, y: 450, width: 420, height: 40),
+                                     styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let button = NSStatusBarButton(frame: NSRect(x: 185, y: 8, width: 50, height: 24))
+        window.contentView?.addSubview(button)
+        return (window, DetachedStatusItem(button: button))
+    }
+
+    @available(macOS 27.0, *)
+    private func makeAgenda(
+        observeExternalClicks: @escaping MenuBarAgendaController.ExternalClickObserver = { _ in nil }
+    ) -> (DayVDOTestWindow, DetachedStatusItem, MenuBarAgendaController) {
+        let (window, item) = makeDetachedItem()
+        let store = TodoStore(practiceSnapshot: .init(items: [], projects: [], tags: [], settings: .init()))
+        let menu = MenuBarAgendaController(store: store, statusItem: item, observeExternalClicks: observeExternalClicks) {
+            XCTFail("Unexpected main window")
+        }
+        menu.popover.animates = false
+        return (window, item, menu)
+    }
+
+    func testAgendaUsesFullScreenSpacePolicyAndFollowsMenuTracking() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        let (window, item, menu) = makeAgenda()
+        defer { menu.popover.close(); window.close() }
+        window.presentForTesting()
+        XCTAssertNotNil(item.expandedInterfaceDelegate)
+        item.begin()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(menu.popover.isShown)
+        let panel = try XCTUnwrap(menu.popover.contentViewController?.view.window)
+        XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllApplications))
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(panel.parent === window)
+        if !DayVDOTestWindow.visibleTests {
+            XCTAssertFalse(NSApp.isActive)
+            XCTAssertLessThan(panel.level.rawValue, Int(CGWindowLevelForKey(.desktopWindow)))
+        }
+        item.end()
+        XCTAssertFalse(menu.popover.isShown)
+        XCTAssertNil(menu.popover.contentViewController)
+
+        item.begin()
+        XCTAssertTrue(menu.popover.isShown)
+        menu.popover.close()
+        XCTAssertNil(item.expandedInterfaceSession)
+    }
+
+    func testAgendaWaitsForMenuBarRevealAndDiscardsCancelledOpens() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        let (window, item, menu) = makeAgenda()
+        defer { menu.popover.close(); window.close() }
+        item.begin()
+        XCTAssertFalse(menu.popover.isShown)
+        try await Task.sleep(for: .milliseconds(70))
+        window.presentForTesting()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(menu.popover.isShown)
+        item.end()
+
+        window.orderOut(nil)
+        item.begin()
+        item.end()
+        window.presentForTesting()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(menu.popover.isShown)
+        XCTAssertNil(menu.popover.contentViewController)
+    }
+
+    func testAgendaDismissesWhenDayVDOLosesActivation() throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        let (window, item, menu) = makeAgenda()
+        defer { menu.popover.close(); window.close() }
+        window.presentForTesting()
+        item.begin()
+        XCTAssertTrue(menu.popover.isShown)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertFalse(menu.popover.isShown)
+        XCTAssertNil(item.expandedInterfaceSession)
+    }
+
+    func testAgendaPassesOutsideClicksToTheOtherWindow() throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        let (window, item, menu) = makeAgenda()
+        let other = ClickWindow(contentRect: NSRect(x: 80, y: 100, width: 60, height: 60),
+                                styleMask: .borderless, backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { menu.popover.close(); other.close(); window.close() }
+        window.presentForTesting()
+        other.presentForTesting()
+        for type: NSEvent.EventType in [.leftMouseDown, .rightMouseDown, .otherMouseDown] {
+            item.begin()
+            XCTAssertTrue(menu.popover.isShown)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 20, y: 20),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: other.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+            XCTAssertFalse(menu.popover.isShown)
+            XCTAssertNil(item.expandedInterfaceSession)
+            XCTAssertEqual(other.received, type)
+        }
+    }
+
+    func testAgendaExternalClickClosesEvenWhenAlreadyInactiveAndCancelsPendingReveal() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        // Deliver the other app's mouse-down callback without clicking on the user's desktop.
+        var click: (@MainActor (TimeInterval) -> Void)?
+        let (window, item, menu) = makeAgenda { onClick in
+            XCTAssertNil(click)
+            click = onClick
+            return AnyCancellable { click = nil }
+        }
+        defer { menu.popover.close(); window.close() }
+        XCTAssertNil(click)
+        window.presentForTesting()
+        menu.popover.animates = true
+        for _ in 0..<2 {
+            let openingClick = ProcessInfo.processInfo.systemUptime
+            item.begin()
+            try XCTUnwrap(click)(openingClick)
+            XCTAssertTrue(menu.popover.isShown)
+            if !DayVDOTestWindow.visibleTests { XCTAssertFalse(NSApp.isActive) }
+            try XCTUnwrap(click)(ProcessInfo.processInfo.systemUptime)
+            XCTAssertFalse(menu.popover.isShown)
+            XCTAssertNil(item.expandedInterfaceSession)
+            XCTAssertNil(menu.popover.contentViewController)
+            XCTAssertNil(click)
+        }
+
+        item.begin()
+        item.end()
+        XCTAssertNil(click)
+
+        window.orderOut(nil)
+        item.begin()
+        XCTAssertFalse(menu.popover.isShown)
+        try XCTUnwrap(click)(ProcessInfo.processInfo.systemUptime)
+        window.presentForTesting()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(menu.popover.isShown)
+        XCTAssertNil(item.expandedInterfaceSession)
+        XCTAssertNil(click)
+    }
+
+    func testAgendaReleasesUnavailableMenuBarAndOpensOnNextRequest() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        let (window, item, menu) = makeAgenda()
+        defer { menu.popover.close(); window.close() }
+        item.begin()
+        for _ in 0..<40 where item.expandedInterfaceSession != nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNil(item.expandedInterfaceSession)
+        XCTAssertNil(menu.popover.contentViewController)
+        window.presentForTesting()
+        item.begin()
+        XCTAssertTrue(menu.popover.isShown)
+    }
+
+    func testInactiveStatusItemShowsAgendaOnCurrentDesktop() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        try XCTSkipUnless(DayVDOTestWindow.visibleTests)
+        // Keep the other application in front, including when it owns a full-screen Space.
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let store = TodoStore(practiceSnapshot: .init(items: [], projects: [], tags: [], settings: .init()))
+        let menu = MenuBarAgendaController(store: store, statusItem: item) { XCTFail("Unexpected main window") }
+        defer { menu.popover.close(); NSStatusBar.system.removeStatusItem(item) }
+        try await dispatchWindowEvents(for: 0.45)
+        let anchor = try XCTUnwrap(item.button?.window)
+        let active = app.isActive
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        item.expandedInterfaceDelegate?.statusItem(item, didBegin: NSStatusItemExpandedInterfaceSession())
+        try await dispatchWindowEvents(for: 0.65)
+        let panel = try XCTUnwrap(menu.popover.contentViewController?.view.window)
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let hit = NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0)
+        // isVisible alone also passes for an ordered window on an unrelated desktop.
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(panel.isOnActiveSpace)
+        XCTAssertTrue(panel.occlusionState.contains(.visible))
+        XCTAssertEqual(hit, panel.windowNumber)
+        XCTAssertEqual(active, app.isActive)
+        XCTAssertEqual(front, NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        let parent = try XCTUnwrap(panel.parent)
+        item.expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(item, animated: false)
+        XCTAssertFalse(panel.isVisible)
+        if parent !== anchor { XCTAssertFalse(parent.isVisible) }
+    }
+
+    private func dispatchWindowEvents(for seconds: TimeInterval) async throws {
+        // XCTest does not dispatch the AppKit events that update window occlusion.
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01),
+                                            inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testSystemStatusItemAnchorsAgendaAndReflectsStoreChanges() async throws {
         try DayVDOTestWindow.requireVisibleDesktop("macOS status item and menu bar popover")
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        XCTAssertNotNil(item.statusBar)
+        let button = try XCTUnwrap(item.button)
+        try await checkAgendaActions(item: item) { menu in
+            if #available(macOS 27.0, *) {
+                // AppKit's menu bar starts the session outside NSButton's target/action path.
+                // Drive those callbacks with a real status item and its actual positioning window.
+                if menu.popover.isShown {
+                    item.expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(item, animated: true)
+                } else {
+                    item.expandedInterfaceDelegate?.statusItem(item, didBegin: NSStatusItemExpandedInterfaceSession())
+                }
+            } else {
+                button.performClick(nil)
+            }
+        }
+    }
+
+    func testAgendaActionsDuringExpandedInterfaceSession() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        let (window, item) = makeDetachedItem()
+        defer { window.close() }
+        window.presentForTesting()
+        try await checkAgendaActions(item: item) { _ in
+            if item.expandedInterfaceSession == nil { item.begin() } else { item.end() }
+        }
+        XCTAssertNil(item.expandedInterfaceSession)
+    }
+
+    private func checkAgendaActions(item: NSStatusItem, toggle: (MenuBarAgendaController) -> Void) async throws {
         let day = LocalDay(.now)
         let task = TodoItem(title: "物理 EE 写作", dueDate: day.date())
         let later = TodoItem(title: "整理实验数据", dueDate: day.date())
@@ -41,18 +280,21 @@ final class MenuBarAgendaTests: XCTestCase {
         let store = TodoStore(practiceSnapshot: .init(items: [task, later], projects: [], tags: [], settings: .init(),
                                                       schedules: [schedule]))
         var openedMainWindow = false
-        let menu = MenuBarAgendaController(store: store) { openedMainWindow = true }
+        let menu = MenuBarAgendaController(store: store, statusItem: item, observeExternalClicks: { onClick in
+            // Only attach to real desktop clicks in the opt-in system status item test.
+            guard item.statusBar != nil else { return nil }
+            let monitor = MenuBarAgendaController.monitorOtherApps(onClick)
+            XCTAssertNotNil(monitor)
+            return monitor
+        }) { openedMainWindow = true }
         let button = try XCTUnwrap(menu.statusItem.button)
-        defer {
-            menu.popover.close()
-            NSStatusBar.system.removeStatusItem(menu.statusItem)
-        }
+        defer { menu.popover.close() }
         XCTAssertEqual(button.title, task.title)
         XCTAssertTrue(button.image?.isTemplate == true)
         // Let AppKit attach the newly created status item to its menu bar window.
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertNotNil(button.window)
-        button.performClick(nil)
+        toggle(menu)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(menu.popover.isShown)
         let view = try XCTUnwrap(menu.popover.contentViewController?.view)
@@ -70,11 +312,11 @@ final class MenuBarAgendaTests: XCTestCase {
         XCTAssertEqual(button.title, "")
         XCTAssertTrue(menu.agenda.current.isEmpty)
         XCTAssertEqual(menu.agenda.remainingTodos(in: store).map(\.id), [later.id])
-        button.performClick(nil)
+        toggle(menu)
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertFalse(menu.popover.isShown)
 
-        button.performClick(nil)
+        toggle(menu)
         try await Task.sleep(for: .milliseconds(400))
         let reopened = try XCTUnwrap(menu.popover.contentViewController?.view)
         try click(reopened, x: 52, fromTop: reopened.bounds.height - 16)
@@ -90,7 +332,49 @@ final class MenuBarAgendaTests: XCTestCase {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
+            NSApp.sendEvent(event)
         }
+    }
+}
+
+@MainActor
+private final class ClickWindow: DayVDOTestWindow {
+    var received: NSEvent.EventType?
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: received = event.type
+        default: super.sendEvent(event)
+        }
+    }
+}
+
+/// Exercise AppKit's popover in an invisible window without installing a second menu bar item.
+@available(macOS 27.0, *)
+private final class DetachedStatusItem: NSStatusItem {
+    private final class Session: NSStatusItemExpandedInterfaceSession {
+        weak var item: DetachedStatusItem?
+        override func cancel() { item?.end() }
+    }
+
+    private let anchor: NSStatusBarButton
+    private var session: Session?
+    override var button: NSStatusBarButton? { anchor }
+    override var expandedInterfaceSession: NSStatusItemExpandedInterfaceSession? { session }
+
+    init(button: NSStatusBarButton) {
+        anchor = button
+        super.init()
+    }
+
+    func begin() {
+        let session = Session()
+        session.item = self
+        self.session = session
+        expandedInterfaceDelegate?.statusItem(self, didBegin: session)
+    }
+
+    func end() {
+        session = nil
+        expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(self, animated: false)
     }
 }

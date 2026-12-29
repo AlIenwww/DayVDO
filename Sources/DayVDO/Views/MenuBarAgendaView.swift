@@ -4,18 +4,29 @@ import SwiftUI
 
 @MainActor
 final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelegate {
+    typealias ExternalClickObserver = @MainActor (@escaping @MainActor (TimeInterval) -> Void) -> AnyCancellable?
+    private static let mouseDownEvents: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+
     @Published private(set) var agenda: MenuBarAgenda
     let statusItem: NSStatusItem
     let popover = NSPopover()
     private let store: TodoStore
     private let openMainWindow: () -> Void
+    private let observeExternalClicks: ExternalClickObserver
     private var subscriptions = Set<AnyCancellable>()
+    private var dismissalObservers = Set<AnyCancellable>()
+    private var pendingShow: Task<Void, Never>?
+    private var spaceAnchor: NSPanel?
 
-    init(store: TodoStore, openMainWindow: @escaping () -> Void) {
+    init(store: TodoStore,
+         statusItem: NSStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength),
+         observeExternalClicks: @escaping ExternalClickObserver = MenuBarAgendaController.monitorOtherApps,
+         openMainWindow: @escaping () -> Void) {
         self.store = store
+        self.observeExternalClicks = observeExternalClicks
         self.openMainWindow = openMainWindow
         agenda = MenuBarAgenda(store: store, now: .now)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItem = statusItem
         super.init()
         popover.behavior = .transient
         popover.delegate = self
@@ -23,6 +34,11 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
         if let button = statusItem.button {
             button.image = L10n.resources.image(forResource: "MenuBarMark")
             button.setAccessibilityLabel("DayVDO")
+        }
+        if #available(macOS 27.0, *) {
+            // Keep the auto-hidden menu bar tracking this item while its panel is open.
+            statusItem.expandedInterfaceDelegate = self
+        } else if let button = statusItem.button {
             button.target = self
             button.action = #selector(togglePanel)
         }
@@ -66,8 +82,38 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
     }
 
     @objc private func togglePanel() {
-        if popover.isShown { popover.performClose(nil); return }
-        guard let button = statusItem.button else { return }
+        if popover.isShown || pendingShow != nil {
+            dismissPanel(animated: true)
+        } else {
+            showPanel()
+        }
+    }
+
+    private func showPanel() {
+        pendingShow?.cancel()
+        pendingShow = nil
+        observeDismissal()
+        if presentIfReady() { return }
+
+        // During a full-screen menu bar reveal the button can briefly have no
+        // visible anchor. NSPopover silently ignores show() in that interval.
+        pendingShow = Task { [weak self] in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard !Task.isCancelled, let self else { return }
+                if self.presentIfReady() {
+                    self.pendingShow = nil
+                    return
+                }
+            }
+            self?.pendingShow = nil
+            self?.endMenuTracking()
+        }
+    }
+
+    private func presentIfReady() -> Bool {
+        guard let button = statusItem.button, let window = button.window, window.isVisible,
+              !button.visibleRect.isEmpty else { return false }
         refresh()
         let panel = MenuBarAgendaView(controller: self, store: store) { [weak self] in
             self?.popover.performClose(nil)
@@ -80,12 +126,114 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
         let host = NSHostingController(rootView: panel)
         popover.contentViewController = host
         popover.contentSize = host.view.fittingSize
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        let anchor = positioningView(for: button, in: window)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if !popover.isShown { releasePanel() }
+        return popover.isShown
+    }
+
+    // AppKit attaches the popover as a child of the positioning window. The
+    // menu bar can display a button whose backing window is in another Space.
+    private func positioningView(for button: NSStatusBarButton, in window: NSWindow) -> NSView {
+        guard !window.isOnActiveSpace else { return button }
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let anchor = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        configureMenuWindow(anchor)
+        anchor.hidesOnDeactivate = false
+        anchor.ignoresMouseEvents = true
+        anchor.isOpaque = false
+        anchor.backgroundColor = .clear
+        anchor.hasShadow = false
+        anchor.orderFrontRegardless()
+        spaceAnchor = anchor
+        return anchor.contentView ?? button
+    }
+
+    private func releasePanel() {
+        popover.contentViewController = nil
+        spaceAnchor?.orderOut(nil)
+        spaceAnchor = nil
+    }
+
+    // A status item can open without activating DayVDO. In that case a click in
+    // the already active app never sends DayVDO a resign-active notification.
+    static func monitorOtherApps(_ onClick: @escaping @MainActor (TimeInterval) -> Void) -> AnyCancellable? {
+        guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDownEvents, handler: { event in
+            MainActor.assumeIsolated { onClick(event.timestamp) }
+        }) else { return nil }
+        return AnyCancellable { NSEvent.removeMonitor(monitor) }
+    }
+
+    private func observeDismissal() {
+        dismissalObservers.removeAll()
+        let dismiss: @MainActor () -> Void = { [weak self] in self?.dismissPanel(animated: false) }
+        // Global events are delivered asynchronously. The mouse-down that
+        // opened the system menu bar must not dismiss its own session.
+        let openedAt = ProcessInfo.processInfo.systemUptime
+        observeExternalClicks { timestamp in
+            if timestamp >= openedAt { dismiss() }
+        }?.store(in: &dismissalObservers)
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification, object: NSApp)
+            .sink { _ in dismiss() }
+            .store(in: &dismissalObservers)
+
+        // Local clicks must still reach their destination. Leave the button,
+        // the panel and its child windows to AppKit's own menu tracking.
+        let local = NSEvent.addLocalMonitorForEvents(matching: Self.mouseDownEvents) { [weak self] event in
+            if let self, let window = event.window, !self.belongsToAgenda(window) { dismiss() }
+            return event
+        }
+        if let local { AnyCancellable { NSEvent.removeMonitor(local) }.store(in: &dismissalObservers) }
+    }
+
+    private func belongsToAgenda(_ window: NSWindow) -> Bool {
+        if window === statusItem.button?.window || window === popover.contentViewController?.view.window { return true }
+        return window.parent.map(belongsToAgenda) ?? false
+    }
+
+    private func dismissPanel(animated: Bool) {
+        pendingShow?.cancel()
+        pendingShow = nil
+        guard popover.isShown else { endMenuTracking(); return }
+        let animates = popover.animates
+        popover.animates = animated && animates
+        popover.close()
+        popover.animates = animates
+    }
+
+    private func endMenuTracking() {
+        dismissalObservers.removeAll()
+        if #available(macOS 27.0, *) { statusItem.expandedInterfaceSession?.cancel() }
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        // Set this before AppKit orders the panel, including over another app's full-screen Space.
+        guard let window = popover.contentViewController?.view.window else { return }
+        configureMenuWindow(window)
+    }
+
+    private func configureMenuWindow(_ window: NSWindow) {
+        window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary,
+                                     .transient, .ignoresCycle]
+        window.level = .statusBar
     }
 
     func popoverDidClose(_ notification: Notification) {
         // Release the panel and its observation of the full to-do list while closed.
-        popover.contentViewController = nil
+        releasePanel()
+        endMenuTracking()
+    }
+}
+
+@available(macOS 27.0, *)
+extension MenuBarAgendaController: @MainActor NSStatusItemExpandedInterfaceDelegate {
+    func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
+        showPanel()
+    }
+
+    func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
+        dismissPanel(animated: animated)
     }
 }
 
