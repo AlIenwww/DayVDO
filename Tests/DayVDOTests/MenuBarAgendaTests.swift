@@ -63,6 +63,7 @@ final class MenuBarAgendaTests: XCTestCase {
         defer { menu.popover.close(); window.close() }
         window.presentForTesting()
         XCTAssertNotNil(item.expandedInterfaceDelegate)
+        let needsSeparateAnchor = !window.isOnActiveSpace
         item.begin()
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(menu.popover.isShown)
@@ -70,13 +71,14 @@ final class MenuBarAgendaTests: XCTestCase {
         XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenAuxiliary))
         XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllApplications))
         XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
-        XCTAssertTrue(panel.parent === window)
+        let parent = try checkAnchor(of: panel, buttonWindow: window, separate: needsSeparateAnchor)
         if !DayVDOTestWindow.visibleTests {
             XCTAssertFalse(NSApp.isActive)
             XCTAssertLessThan(panel.level.rawValue, Int(CGWindowLevelForKey(.desktopWindow)))
         }
         item.end()
         XCTAssertFalse(menu.popover.isShown)
+        if needsSeparateAnchor { XCTAssertFalse(parent.isVisible) }
         XCTAssertNil(menu.popover.contentViewController)
 
         item.begin()
@@ -181,6 +183,39 @@ final class MenuBarAgendaTests: XCTestCase {
         XCTAssertNil(click)
     }
 
+    func testAgendaReopensDuringAnimatedCloseUnlessDismissedOutside() async throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
+        var click: (@MainActor (TimeInterval) -> Void)?
+        let (window, item, menu) = makeAgenda { onClick in
+            click = onClick
+            return AnyCancellable { click = nil }
+        }
+        defer { menu.popover.close(); window.close() }
+        window.presentForTesting()
+        menu.popover.animates = true
+
+        for cancelReopen in [false, true] {
+            item.begin()
+            try await dispatchWindowEvents(for: 0.4)
+            item.end(animated: true)
+            let openingClick = ProcessInfo.processInfo.systemUptime
+            item.begin()
+            let session = try XCTUnwrap(item.expandedInterfaceSession)
+            try XCTUnwrap(click)(openingClick)
+            if cancelReopen { try XCTUnwrap(click)(ProcessInfo.processInfo.systemUptime) }
+            try await dispatchWindowEvents(for: 0.9)
+            if !cancelReopen {
+                XCTAssertTrue(menu.popover.isShown)
+                XCTAssertTrue(item.expandedInterfaceSession === session)
+                try XCTUnwrap(click)(ProcessInfo.processInfo.systemUptime)
+            }
+            XCTAssertFalse(menu.popover.isShown)
+            XCTAssertNil(menu.popover.contentViewController)
+            XCTAssertNil(item.expandedInterfaceSession)
+            XCTAssertNil(click)
+        }
+    }
+
     func testAgendaReleasesUnavailableMenuBarAndOpensOnNextRequest() async throws {
         guard #available(macOS 27.0, *) else { throw XCTSkip("Requires menu bar interface sessions") }
         let (window, item, menu) = makeAgenda()
@@ -208,6 +243,7 @@ final class MenuBarAgendaTests: XCTestCase {
         defer { menu.popover.close(); NSStatusBar.system.removeStatusItem(item) }
         try await dispatchWindowEvents(for: 0.45)
         let anchor = try XCTUnwrap(item.button?.window)
+        let needsSeparateAnchor = !anchor.isOnActiveSpace
         let active = app.isActive
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         item.expandedInterfaceDelegate?.statusItem(item, didBegin: NSStatusItemExpandedInterfaceSession())
@@ -222,10 +258,21 @@ final class MenuBarAgendaTests: XCTestCase {
         XCTAssertEqual(hit, panel.windowNumber)
         XCTAssertEqual(active, app.isActive)
         XCTAssertEqual(front, NSWorkspace.shared.frontmostApplication?.processIdentifier)
-        let parent = try XCTUnwrap(panel.parent)
+        let parent = try checkAnchor(of: panel, buttonWindow: anchor, separate: needsSeparateAnchor)
         item.expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(item, animated: false)
         XCTAssertFalse(panel.isVisible)
-        if parent !== anchor { XCTAssertFalse(parent.isVisible) }
+        if needsSeparateAnchor { XCTAssertFalse(parent.isVisible) }
+    }
+
+    private func checkAnchor(of panel: NSWindow, buttonWindow: NSWindow, separate: Bool) throws -> NSWindow {
+        let parent = try XCTUnwrap(panel.parent)
+        XCTAssertEqual(parent !== buttonWindow, separate)
+        if separate {
+            XCTAssertTrue(parent.isOnActiveSpace)
+            XCTAssertTrue(parent.ignoresMouseEvents)
+            XCTAssertTrue(parent.styleMask.contains(.nonactivatingPanel))
+        }
+        return parent
     }
 
     private func dispatchWindowEvents(for seconds: TimeInterval) async throws {
@@ -303,11 +350,14 @@ final class MenuBarAgendaTests: XCTestCase {
         XCTAssertEqual(view.bounds.width, 328, accuracy: 1)
         XCTAssertEqual(menu.popover.contentSize.width, view.bounds.width, accuracy: 1)
         XCTAssertEqual(menu.popover.contentSize.height, view.bounds.height, accuracy: 1)
+        let originalHeight = view.bounds.height
 
         // The first completion control is beside the current arrangement in this two-task fixture.
         try click(view, x: 21, fromTop: 88)
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(menu.popover.isShown)
+        XCTAssertLessThan(view.bounds.height, originalHeight)
+        XCTAssertEqual(menu.popover.contentSize.height, view.bounds.height, accuracy: 1)
         XCTAssertEqual(store.item(withID: task.id)?.isCompleted, true)
         XCTAssertEqual(button.title, "")
         XCTAssertTrue(menu.agenda.current.isEmpty)
@@ -373,8 +423,8 @@ private final class DetachedStatusItem: NSStatusItem {
         expandedInterfaceDelegate?.statusItem(self, didBegin: session)
     }
 
-    func end() {
+    func end(animated: Bool = false) {
         session = nil
-        expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(self, animated: false)
+        expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(self, animated: animated)
     }
 }

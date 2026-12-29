@@ -15,6 +15,8 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
     private let observeExternalClicks: ExternalClickObserver
     private var subscriptions = Set<AnyCancellable>()
     private var dismissalObservers = Set<AnyCancellable>()
+    // AppKit keeps isShown true throughout the closing animation.
+    private var wantsPanel = false
     private var pendingShow: Task<Void, Never>?
     private var spaceAnchor: NSPanel?
 
@@ -82,7 +84,7 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
     }
 
     @objc private func togglePanel() {
-        if popover.isShown || pendingShow != nil {
+        if wantsPanel {
             dismissPanel(animated: true)
         } else {
             showPanel()
@@ -90,9 +92,14 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
     }
 
     private func showPanel() {
+        wantsPanel = true
+        observeDismissal()
+        if !popover.isShown { presentWhenReady() }
+    }
+
+    private func presentWhenReady() {
         pendingShow?.cancel()
         pendingShow = nil
-        observeDismissal()
         if presentIfReady() { return }
 
         // During a full-screen menu bar reveal the button can briefly have no
@@ -106,8 +113,7 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
                     return
                 }
             }
-            self?.pendingShow = nil
-            self?.endMenuTracking()
+            self?.dismissPanel(animated: false)
         }
     }
 
@@ -119,13 +125,9 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
             self?.popover.performClose(nil)
             self?.openMainWindow()
         }
-        .onGeometryChange(for: CGSize.self, of: \.size) { [weak popover] size in
-            guard size.width > 0, size.height > 0, popover?.contentSize != size else { return }
-            popover?.contentSize = size
-        }
         let host = NSHostingController(rootView: panel)
+        host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
-        popover.contentSize = host.view.fittingSize
         let anchor = positioningView(for: button, in: window)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         if !popover.isShown { releasePanel() }
@@ -193,6 +195,7 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
     }
 
     private func dismissPanel(animated: Bool) {
+        wantsPanel = false
         pendingShow?.cancel()
         pendingShow = nil
         guard popover.isShown else { endMenuTracking(); return }
@@ -219,10 +222,15 @@ final class MenuBarAgendaController: NSObject, ObservableObject, NSPopoverDelega
         window.level = .statusBar
     }
 
+    func popoverWillClose(_ notification: Notification) {
+        // A transient popover can also be closed directly by AppKit.
+        wantsPanel = false
+    }
+
     func popoverDidClose(_ notification: Notification) {
-        // Release the panel and its observation of the full to-do list while closed.
         releasePanel()
-        endMenuTracking()
+        // A later request owns the current menu session and its click monitors.
+        if wantsPanel { presentWhenReady() } else { endMenuTracking() }
     }
 }
 
@@ -254,9 +262,10 @@ private struct MenuBarAgendaView: View {
             }
             .padding(14)
             Divider()
+            let content = sections
             ViewThatFits(in: .vertical) {
-                sections.fixedSize(horizontal: false, vertical: true)
-                ScrollView { sections }
+                content.fixedSize(horizontal: false, vertical: true)
+                ScrollView { content }
             }
             .frame(maxHeight: 340)
             Divider()
