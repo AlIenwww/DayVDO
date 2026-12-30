@@ -224,6 +224,8 @@ struct ContentView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // Keep the workspace opaque even when a preview omits the native window frame.
+        .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: .all)
         .background { SidebarSelectionFeedbackWindow(feedback: pagePresentation.feedback) }
         .onDisappear { pagePresentation.cancelPendingPresentation() }
         .focusedSceneValue(

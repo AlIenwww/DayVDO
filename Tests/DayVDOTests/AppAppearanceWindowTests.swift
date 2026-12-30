@@ -96,6 +96,26 @@ final class AppAppearanceWindowTests: XCTestCase {
         XCTAssertTrue(saved)
     }
 
+    func testWorkspaceSnapshotHasABackgroundWithoutTheWindowFrame() async throws {
+        _ = NSApplication.shared
+        let store = TodoStore(practiceSnapshot: .init(items: [], projects: [], tags: [], settings: .init()))
+        let content = ContentView(initialDestination: .all, browsingState: WorkspaceBrowsingState(isPractice: true))
+            .environmentObject(store).environmentObject(AppNavigation(store: store))
+        let window = makeWindow(content, probe: AppearanceProbe())
+        defer { window.contentView = nil; window.close() }
+        let view = try XCTUnwrap(window.contentView)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            try await settle([window])
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            for x in [image.pixelsWide / 3, image.pixelsWide / 2, image.pixelsWide * 3 / 4] {
+                let pixel = try XCTUnwrap(image.colorAt(x: x, y: image.pixelsHigh / 2))
+                XCTAssertEqual(pixel.alphaComponent, 1, accuracy: 0.01)
+            }
+        }
+    }
+
     func testSidebarRestoresNativeHighlightAfterThemeReset() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DayVDO-Sidebar-\(UUID())")
